@@ -1,0 +1,813 @@
+/**
+ * PORTAL REMIDI MATEMATIKA — Backend REST API (Google Apps Script)
+ * ------------------------------------------------------------------
+ * Script ini ditempel di spreadsheet "Database Remidi"
+ * (Ekstensi → Apps Script), lalu di-deploy sebagai Aplikasi Web:
+ *   - Jalankan sebagai : Saya (pemilik)
+ *   - Akses            : Siapa saja
+ *
+ * Tidak ada sandi / rahasia yang ditulis di file ini.
+ * - Sandi admin disimpan sebagai hash di sheet Pengaturan.
+ * - Kunci penanda token dibuat otomatis di Script Properties.
+ */
+
+// ================================================================
+// KONSTANTA
+// ================================================================
+var SH = {
+  set: 'Pengaturan',
+  ases: 'Asesmen',
+  soal: 'Soal',
+  kumpul: 'Pengumpulan',
+  buka: 'Buka Khusus',
+  rekap: 'Rekap'
+};
+var KOL = { // kolom sheet Pengumpulan (1-based)
+  id: 1, waktu: 2, semester: 3, asesmen: 4, kelas: 5, absen: 6, nama: 7,
+  percobaan: 8, jawaban: 9, benar: 10, jumlah: 11, nilai: 12, status: 13,
+  foto: 14, folder: 15, catatan: 16, verif: 17
+};
+var JUMLAH_KOL_KUMPUL = 17;
+var TZ = 'Asia/Jakarta';
+var UMUR_TOKEN_SISWA = 180 * 24 * 3600 * 1000; // 180 hari
+var UMUR_TOKEN_ADMIN = 12 * 3600 * 1000;       // 12 jam
+
+// ================================================================
+// ENTRY POINT
+// ================================================================
+function doGet(e) {
+  return out_({ success: true, message: 'Portal Remidi API aktif', waktu: new Date().toISOString() });
+}
+
+function doPost(e) {
+  try {
+    var body = JSON.parse(e.postData.contents || '{}');
+    var fn = ROUTES[body.action];
+    if (!fn) return out_({ success: false, message: 'Aksi tidak dikenal: ' + body.action });
+    var data = fn(body.data || {}, body.token || '');
+    return out_({ success: true, data: data });
+  } catch (err) {
+    return out_({ success: false, message: String(err && err.message ? err.message : err) });
+  }
+}
+
+var ROUTES = {
+  // ---- publik ----
+  info: apiInfo,
+  daftarSiswa: apiDaftarSiswa,
+  login: apiLogin,
+  // ---- siswa ----
+  beranda: apiBeranda,
+  ambilSoal: apiAmbilSoal,
+  kirimJawaban: apiKirimJawaban,
+  unggahFoto: apiUnggahFoto,
+  mulaiUnggahUlang: apiMulaiUnggahUlang,
+  selesai: apiSelesai,
+  // ---- admin ----
+  adminLogin: apiAdminLogin,
+  adminData: apiAdminData,
+  adminFoto: apiAdminFoto,
+  adminVerifikasi: apiAdminVerifikasi,
+  adminSimpanTanggal: apiAdminSimpanTanggal,
+  adminSoal: apiAdminSoal,
+  adminSimpanSoal: apiAdminSimpanSoal,
+  adminUnggahGambar: apiAdminUnggahGambar,
+  adminImporNilai: apiAdminImporNilai,
+  adminPassword: apiAdminPassword,
+  adminBukaKhusus: apiAdminBukaKhusus,
+  adminHapusBukaKhusus: apiAdminHapusBukaKhusus,
+  adminSimpanPengaturan: apiAdminSimpanPengaturan,
+  adminGantiSandi: apiAdminGantiSandi
+};
+
+function out_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ================================================================
+// UTILITAS DASAR
+// ================================================================
+function ss_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('SPREADSHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  var s = SpreadsheetApp.getActiveSpreadsheet();
+  props.setProperty('SPREADSHEET_ID', s.getId());
+  return s;
+}
+function sheet_(name) {
+  var sh = ss_().getSheetByName(name);
+  if (!sh) throw new Error('Sheet "' + name + '" tidak ditemukan.');
+  return sh;
+}
+function rows_(name) {
+  var sh = sheet_(name);
+  var v = sh.getDataRange().getValues();
+  return v.slice(1);
+}
+function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function now_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function tgl_(v) {
+  if (!v) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  return String(v).trim();
+}
+function num_(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  if (typeof v === 'number') return v;
+  var n = parseFloat(String(v).replace(',', '.'));
+  return isNaN(n) ? null : n;
+}
+function bulat_(n) { return Math.round(n * 100) / 100; }
+function norm_(s) { return String(s || '').trim().toUpperCase(); }
+/** "VII A" → "7A" (format kelas di database SSO) */
+function kelasSSO_(k) {
+  var m = norm_(k).match(/^(VIII|VII|IX)\s*([A-Z])$/);
+  if (!m) return norm_(k).replace(/\s+/g, '');
+  var angka = { VII: '7', VIII: '8', IX: '9' }[m[1]];
+  return angka + m[2];
+}
+function jenjang_(kelas) { return norm_(kelas).split(' ')[0]; }
+function lock_(fn) {
+  var l = LockService.getScriptLock();
+  l.waitLock(25000);
+  try { return fn(); } finally { l.releaseLock(); }
+}
+
+// ================================================================
+// PENGATURAN
+// ================================================================
+function cfg_() {
+  var c = CacheService.getScriptCache();
+  var hit = c.get('cfg');
+  if (hit) return JSON.parse(hit);
+  var o = {};
+  rows_(SH.set).forEach(function (r) { if (r[0]) o[String(r[0]).trim()] = String(r[1]).trim(); });
+  o.KKTP_NUM = num_(o.KKTP) || 78;
+  o.KELAS_LIST = String(o.KELAS || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+  c.put('cfg', JSON.stringify(o), 300);
+  return o;
+}
+function setCfg_(key, val) {
+  var sh = sheet_(SH.set);
+  var v = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+  for (var i = 1; i < v.length; i++) {
+    if (String(v[i][0]).trim() === key) {
+      sh.getRange(i + 1, 2).setNumberFormat('@').setValue(val);
+      CacheService.getScriptCache().remove('cfg');
+      return;
+    }
+  }
+  sh.appendRow([key, val, '']);
+  CacheService.getScriptCache().remove('cfg');
+}
+
+// ================================================================
+// TOKEN (HMAC)
+// ================================================================
+function secret_() {
+  var p = PropertiesService.getScriptProperties();
+  var s = p.getProperty('TOKEN_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('TOKEN_SECRET', s); }
+  return s;
+}
+function b64u_(bytesOrStr) {
+  return Utilities.base64EncodeWebSafe(bytesOrStr).replace(/=+$/, '');
+}
+function buatToken_(payload) {
+  var body = b64u_(Utilities.newBlob(JSON.stringify(payload)).getBytes());
+  var sig = b64u_(Utilities.computeHmacSha256Signature(body, secret_()));
+  return body + '.' + sig;
+}
+function bacaToken_(tok) {
+  if (!tok || tok.indexOf('.') < 0) throw new Error('SESI_HABIS');
+  var parts = tok.split('.');
+  var sig = b64u_(Utilities.computeHmacSha256Signature(parts[0], secret_()));
+  if (sig !== parts[1]) throw new Error('SESI_HABIS');
+  var pad = parts[0] + '==='.slice((parts[0].length + 3) % 4);
+  var p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(pad)).getDataAsString());
+  if (!p.exp || p.exp < Date.now()) throw new Error('SESI_HABIS');
+  return p;
+}
+function siswa_(tok) {
+  var p = bacaToken_(tok);
+  if (p.r !== 's') throw new Error('SESI_HABIS');
+  return p;
+}
+function admin_(tok) {
+  var p = bacaToken_(tok);
+  if (p.r !== 'a') throw new Error('SESI_HABIS');
+  return p;
+}
+function sha256_(s) {
+  var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+  return b.map(function (x) { return ('0' + (x & 0xff).toString(16)).slice(-2); }).join('');
+}
+/** Batasi percobaan login gagal: maks `maks` kali per 15 menit per kunci. */
+function cekBatas_(key, maks) {
+  var c = CacheService.getScriptCache();
+  var n = parseInt(c.get('gagal_' + key) || '0', 10);
+  if (n >= maks) throw new Error('Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+}
+function catatGagal_(key) {
+  var c = CacheService.getScriptCache();
+  var n = parseInt(c.get('gagal_' + key) || '0', 10);
+  c.put('gagal_' + key, String(n + 1), 900);
+}
+
+// ================================================================
+// DATA SSO (hanya dibaca)
+// ================================================================
+function sso_() {
+  var c = cfg_();
+  var sh = SpreadsheetApp.openById(c.SSO_SPREADSHEET_ID).getSheetByName(c.SSO_SHEET || 'Siswa');
+  var v = sh.getDataRange().getDisplayValues();
+  var h = v[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  var iK = h.indexOf('kelas'), iA = h.indexOf('no_absen'), iN = h.indexOf('nama_siswa'),
+      iP = h.indexOf('password'), iG = h.indexOf('nama panggilan');
+  return v.slice(1).map(function (r) {
+    return {
+      kelasSSO: norm_(r[iK]), absen: parseInt(r[iA], 10), nama: String(r[iN]).trim(),
+      password: String(r[iP]).trim(), panggilan: iG >= 0 ? String(r[iG]).trim() : ''
+    };
+  }).filter(function (s) { return s.nama && !isNaN(s.absen); });
+}
+
+// ================================================================
+// ASESMEN, NILAI, PENGUMPULAN
+// ================================================================
+function asesmen_() {
+  return rows_(SH.ases).filter(function (r) { return r[0]; }).map(function (r) {
+    return { id: String(r[0]).trim(), jenjang: norm_(r[1]), nama: String(r[2]).trim(),
+             urutan: num_(r[3]) || 0, tutup: tgl_(r[4]), ket: String(r[5] || '') };
+  }).sort(function (a, b) { return a.urutan - b.urutan; });
+}
+function sheetNilai_(jenjang) { return 'Nilai ' + jenjang; }
+
+/** Semua nilai asli: { 'VII A|5': { nama, nilai: {ASAS: 60, ...} } } */
+function nilai_(jenjang) {
+  var sh = ss_().getSheetByName(sheetNilai_(jenjang));
+  var o = {};
+  if (!sh) return o;
+  var v = sh.getDataRange().getValues();
+  var h = v[0].map(function (x) { return String(x).trim(); });
+  v.slice(1).forEach(function (r) {
+    if (!r[0] || r[1] === '') return;
+    var key = norm_(r[0]) + '|' + parseInt(r[1], 10);
+    var n = {};
+    for (var i = 3; i < h.length; i++) { if (h[i]) n[h[i]] = num_(r[i]); }
+    o[key] = { kelas: norm_(r[0]), absen: parseInt(r[1], 10), nama: String(r[2]).trim(), nilai: n };
+  });
+  return o;
+}
+
+function kumpulSemua_() {
+  var sh = sheet_(SH.kumpul);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var v = sh.getRange(2, 1, last - 1, JUMLAH_KOL_KUMPUL).getValues();
+  return v.map(function (r, i) { return kumpulObj_(r, i + 2); }).filter(function (k) { return k.id; });
+}
+function kumpulObj_(r, rowNum) {
+  return {
+    row: rowNum, id: String(r[0]), waktu: r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'yyyy-MM-dd HH:mm') : String(r[1]),
+    semester: String(r[2]), asesmen: String(r[3]), kelas: norm_(r[4]), absen: parseInt(r[5], 10),
+    nama: String(r[6]), percobaan: parseInt(r[7], 10) || 1, jawaban: String(r[8] || ''),
+    benar: num_(r[9]), jumlah: num_(r[10]), nilai: num_(r[11]), status: String(r[12] || ''),
+    foto: String(r[13] || '').split('\n').filter(String), folder: String(r[14] || ''),
+    catatan: String(r[15] || ''), verif: r[16] instanceof Date ? Utilities.formatDate(r[16], TZ, 'yyyy-MM-dd HH:mm') : String(r[16] || '')
+  };
+}
+function cariKumpul_(id) {
+  var sh = sheet_(SH.kumpul);
+  var f = sh.getRange('A:A').createTextFinder(id).matchEntireCell(true).findNext();
+  if (!f) throw new Error('Data pengumpulan tidak ditemukan.');
+  var r = sh.getRange(f.getRow(), 1, 1, JUMLAH_KOL_KUMPUL).getValues()[0];
+  return kumpulObj_(r, f.getRow());
+}
+
+function bukaKhusus_() {
+  return rows_(SH.buka).map(function (r, i) {
+    return { row: i + 2, asesmen: String(r[0]).trim(), kelas: norm_(r[1]), absen: parseInt(r[2], 10),
+             sampai: tgl_(r[3]), catatan: String(r[4] || '') };
+  }).filter(function (b) { return b.asesmen; });
+}
+
+function terbuka_(ases, kelas, absen, buka, hariIni) {
+  if (!ases.tutup || hariIni <= ases.tutup) return true;
+  return buka.some(function (b) {
+    return b.asesmen === ases.id && b.kelas === kelas && b.absen === absen && (!b.sampai || hariIni <= b.sampai);
+  });
+}
+
+/**
+ * Hitung status satu siswa untuk satu asesmen.
+ * Kode status: TUNTAS, TUNTAS_REMIDI, MENUNGGU, DITOLAK, DRAF, REMIDI, DITUTUP
+ */
+function statusSiswa_(ases, kelas, absen, nilaiAsli, subs, K, buka, hariIni) {
+  var list = subs.filter(function (s) { return s.asesmen === ases.id && s.kelas === kelas && s.absen === absen; })
+                 .sort(function (a, b) { return a.percobaan - b.percobaan; });
+  var selesai = list.filter(function (s) { return s.status !== 'DRAF'; });
+  var disetujui = list.filter(function (s) { return s.status === 'DISETUJUI'; })[0];
+  var last = list[list.length - 1];
+  var res = { kode: '', percobaan: selesai.length, terakhir: last || null, disetujui: disetujui || null };
+  if (nilaiAsli !== null && nilaiAsli >= K) res.kode = 'TUNTAS';
+  else if (disetujui) res.kode = 'TUNTAS_REMIDI';
+  else if (last && last.status === 'MENUNGGU') res.kode = 'MENUNGGU';
+  else if (last && last.status === 'DITOLAK') res.kode = 'DITOLAK';
+  else if (last && last.status === 'DRAF') res.kode = 'DRAF';
+  else res.kode = terbuka_(ases, kelas, absen, buka, hariIni) ? 'REMIDI' : 'DITUTUP';
+  return res;
+}
+
+// ================================================================
+// FOLDER DRIVE
+// ================================================================
+function subFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+function folderFoto_(ases, kelas) {
+  var key = 'fold_' + cfg_().SEMESTER + '_' + ases.id + '_' + kelas;
+  var c = CacheService.getScriptCache();
+  var hit = c.get(key);
+  if (hit) { try { return DriveApp.getFolderById(hit); } catch (e) { } }
+  return lock_(function () {
+    var root = DriveApp.getFolderById(cfg_().FOLDER_ID);
+    var f = subFolder_(root, String(cfg_().SEMESTER).replace(/\//g, '-'));
+    f = subFolder_(f, ases.jenjang + ' - ' + ases.nama);
+    f = subFolder_(f, kelas);
+    c.put(key, f.getId(), 21600);
+    return f;
+  });
+}
+function folderGambarSoal_() {
+  var root = DriveApp.getFolderById(cfg_().FOLDER_ID);
+  return subFolder_(root, '_Gambar Soal');
+}
+function idDariUrl_(u) {
+  var m = String(u).match(/[-\w]{25,}/);
+  return m ? m[0] : '';
+}
+
+// ================================================================
+// API PUBLIK
+// ================================================================
+function apiInfo() {
+  var c = cfg_();
+  return { nama: c.NAMA_APLIKASI || 'Portal Remidi', kelas: c.KELAS_LIST, wa: c.WA_GURU, kktp: c.KKTP_NUM, semester: c.SEMESTER };
+}
+
+function apiDaftarSiswa(d) {
+  var kelas = norm_(d.kelas);
+  if (cfg_().KELAS_LIST.map(norm_).indexOf(kelas) < 0) throw new Error('Kelas tidak terdaftar.');
+  var k = kelasSSO_(kelas);
+  return sso_().filter(function (s) { return s.kelasSSO === k; })
+    .map(function (s) { return { absen: s.absen, nama: s.nama }; })
+    .sort(function (a, b) { return a.absen - b.absen; });
+}
+
+function apiLogin(d) {
+  var kelas = norm_(d.kelas), absen = parseInt(d.absen, 10), pw = String(d.password || '').trim();
+  if (cfg_().KELAS_LIST.map(norm_).indexOf(kelas) < 0) throw new Error('Kelas tidak terdaftar.');
+  var key = kelas + '|' + absen;
+  cekBatas_(key, 10);
+  var k = kelasSSO_(kelas);
+  var s = sso_().filter(function (x) { return x.kelasSSO === k && x.absen === absen; })[0];
+  if (!s) throw new Error('Siswa tidak ditemukan.');
+  if (!pw || s.password !== pw) { catatGagal_(key); throw new Error('Password salah.'); }
+  var token = buatToken_({ r: 's', k: kelas, a: absen, n: s.nama, exp: Date.now() + UMUR_TOKEN_SISWA });
+  return { token: token, siswa: { kelas: kelas, absen: absen, nama: s.nama, panggilan: s.panggilan } };
+}
+
+// ================================================================
+// API SISWA
+// ================================================================
+function apiBeranda(d, tok) {
+  var me = siswa_(tok);
+  var c = cfg_(), K = c.KKTP_NUM, hariIni = today_();
+  var jen = jenjang_(me.k);
+  var nil = nilai_(jen)[me.k + '|' + me.a];
+  var subs = kumpulSemua_().filter(function (s) { return s.semester === c.SEMESTER && s.kelas === me.k && s.absen === me.a; });
+  var buka = bukaKhusus_();
+  var list = [];
+  asesmen_().filter(function (a) { return a.jenjang === jen; }).forEach(function (a) {
+    var asli = nil ? nil.nilai[a.nama] : null;
+    if (asli === null || asli === undefined) return; // nilai belum diisi → disembunyikan
+    var st = statusSiswa_(a, me.k, me.a, asli, subs, K, buka, hariIni);
+    var item = {
+      id: a.id, nama: a.nama, tutup: a.tutup, nilaiAsli: bulat_(asli), status: st.kode,
+      percobaan: st.percobaan
+    };
+    if (st.terakhir) {
+      item.idTerakhir = st.terakhir.id;
+      item.catatan = st.terakhir.status === 'DITOLAK' ? st.terakhir.catatan : '';
+      item.fotoTerunggah = st.terakhir.status === 'DRAF' ? st.terakhir.foto.length : 0;
+    }
+    list.push(item);
+  });
+  return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU };
+}
+
+function cekBolehKerjakan_(me, asesId) {
+  var c = cfg_();
+  var a = asesmen_().filter(function (x) { return x.id === asesId; })[0];
+  if (!a || a.jenjang !== jenjang_(me.k)) throw new Error('Asesmen tidak ditemukan.');
+  var nil = nilai_(a.jenjang)[me.k + '|' + me.a];
+  var asli = nil ? nil.nilai[a.nama] : null;
+  if (asli === null || asli === undefined) throw new Error('Nilai asesmen ini belum ada.');
+  var subs = kumpulSemua_().filter(function (s) { return s.semester === c.SEMESTER && s.kelas === me.k && s.absen === me.a; });
+  var st = statusSiswa_(a, me.k, me.a, asli, subs, c.KKTP_NUM, bukaKhusus_(), today_());
+  return { ases: a, status: st, subs: subs };
+}
+
+function soalAsesmen_(asesId, denganKunci) {
+  var cacheKey = 'soal_' + asesId + (denganKunci ? '_k' : '');
+  var c = CacheService.getScriptCache();
+  var hit = c.get(cacheKey);
+  if (hit) return JSON.parse(hit);
+  var list = rows_(SH.soal).filter(function (r) { return String(r[0]).trim() === asesId; }).map(function (r) {
+    var o = { no: num_(r[1]) || 0, soal: String(r[2] || ''), gambar: String(r[3] || '').trim(),
+              opsi: { A: String(r[4] || ''), B: String(r[5] || ''), C: String(r[6] || ''), D: String(r[7] || '') } };
+    if (denganKunci) o.kunci = norm_(r[8]);
+    return o;
+  }).sort(function (a, b) { return a.no - b.no; });
+  list.forEach(function (s) {
+    if (s.gambar) {
+      try {
+        var blob = DriveApp.getFileById(idDariUrl_(s.gambar) || s.gambar).getBlob();
+        s.gambarData = 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
+      } catch (e) { s.gambarData = ''; }
+    }
+  });
+  var str = JSON.stringify(list);
+  if (str.length < 95000) c.put(cacheKey, str, 600);
+  return list;
+}
+
+function apiAmbilSoal(d, tok) {
+  var me = siswa_(tok);
+  var x = cekBolehKerjakan_(me, d.asesmen);
+  if (x.status.kode !== 'REMIDI') throw new Error('Asesmen ini tidak sedang bisa dikerjakan.');
+  var soal = soalAsesmen_(d.asesmen, false);
+  if (!soal.length) throw new Error('Soal remidi untuk asesmen ini belum tersedia. Tunggu info dari guru ya.');
+  return { asesmen: { id: x.ases.id, nama: x.ases.nama, tutup: x.ases.tutup }, percobaanKe: x.status.percobaan + 1, soal: soal };
+}
+
+function apiKirimJawaban(d, tok) {
+  var me = siswa_(tok);
+  var x = cekBolehKerjakan_(me, d.asesmen);
+  if (x.status.kode !== 'REMIDI') throw new Error('Asesmen ini tidak sedang bisa dikerjakan.');
+  var soal = soalAsesmen_(d.asesmen, true);
+  if (!soal.length) throw new Error('Soal belum tersedia.');
+  var jw = d.jawaban || {};
+  var benar = 0, str = soal.map(function (s) {
+    var j = norm_(jw[s.no] || '');
+    if (j && j === s.kunci) benar++;
+    return j || '-';
+  }).join('');
+  var nilai = bulat_(benar / soal.length * 100);
+  var c = cfg_();
+  return lock_(function () {
+    var sh = sheet_(SH.kumpul);
+    var id = 'R' + Utilities.formatDate(new Date(), TZ, 'yyMMddHHmmss') + Math.floor(Math.random() * 900 + 100);
+    var ke = x.status.percobaan + 1;
+    var row = sh.getLastRow() + 1;
+    sh.getRange(row, KOL.jawaban).setNumberFormat('@');
+    sh.getRange(row, 1, 1, JUMLAH_KOL_KUMPUL).setValues([[id, now_(), c.SEMESTER, x.ases.id, me.k, me.a, me.n, ke, str, benar, soal.length, nilai, 'DRAF', '', '', '', '']]);
+    return { id: id, percobaan: ke };
+  });
+}
+
+function milikSiswa_(me, id) {
+  var k = cariKumpul_(id);
+  if (k.kelas !== me.k || k.absen !== me.a) throw new Error('Data ini bukan milikmu.');
+  return k;
+}
+
+function apiUnggahFoto(d, tok) {
+  var me = siswa_(tok);
+  var k = milikSiswa_(me, d.id);
+  if (k.status !== 'DRAF') throw new Error('Pengumpulan ini sudah dikirim.');
+  if (!d.base64) throw new Error('Foto kosong.');
+  var ases = asesmen_().filter(function (a) { return a.id === k.asesmen; })[0];
+  var folder = folderFoto_(ases, k.kelas);
+  var ext = (String(d.nama || '').match(/\.(\w{2,5})$/) || [, 'jpg'])[1].toLowerCase();
+  var namaSiswa = k.nama.replace(/[^\w\s-]/g, '').replace(/\s+/g, ' ').trim();
+  var urut = (parseInt(d.urutan, 10) || 1);
+  var namaFile = ('0' + k.absen).slice(-2) + '_' + namaSiswa + '_Percobaan' + k.percobaan + '_' + urut + '.' + ext;
+  var blob = Utilities.newBlob(Utilities.base64Decode(d.base64), d.mime || 'image/jpeg', namaFile);
+  var file = folder.createFile(blob);
+  var url = 'https://drive.google.com/file/d/' + file.getId() + '/view';
+  return lock_(function () {
+    var cell = sheet_(SH.kumpul).getRange(k.row, KOL.foto);
+    var lama = String(cell.getValue() || '');
+    cell.setValue(lama ? lama + '\n' + url : url);
+    sheet_(SH.kumpul).getRange(k.row, KOL.folder).setValue('https://drive.google.com/drive/folders/' + folder.getId());
+    return { url: url };
+  });
+}
+
+function apiMulaiUnggahUlang(d, tok) {
+  var me = siswa_(tok);
+  var k = milikSiswa_(me, d.id);
+  if (k.status !== 'DITOLAK' && k.status !== 'DRAF') throw new Error('Foto pengumpulan ini tidak perlu diunggah ulang.');
+  return lock_(function () {
+    var sh = sheet_(SH.kumpul);
+    if (k.status === 'DITOLAK') {
+      sh.getRange(k.row, KOL.status).setValue('DRAF');
+      sh.getRange(k.row, KOL.foto).setValue('');
+    }
+    return { id: k.id, percobaan: k.percobaan };
+  });
+}
+
+function apiSelesai(d, tok) {
+  var me = siswa_(tok);
+  var k = milikSiswa_(me, d.id);
+  if (k.status !== 'DRAF') throw new Error('Pengumpulan ini sudah dikirim.');
+  if (!k.foto.length) throw new Error('Unggah minimal 1 foto pekerjaanmu dulu.');
+  var lulus = k.nilai !== null && k.nilai >= cfg_().KKTP_NUM;
+  lock_(function () {
+    sheet_(SH.kumpul).getRange(k.row, KOL.status).setValue(lulus ? 'MENUNGGU' : 'BELUM_TUNTAS');
+  });
+  return { lulus: lulus, percobaan: k.percobaan };
+}
+
+// ================================================================
+// API ADMIN
+// ================================================================
+function apiAdminLogin(d) {
+  cekBatas_('admin', 15);
+  var c = cfg_();
+  if (sha256_(String(c.ADMIN_SALT) + String(d.sandi || '')) !== String(c.ADMIN_HASH)) {
+    catatGagal_('admin');
+    throw new Error('Sandi salah.');
+  }
+  return { token: buatToken_({ r: 'a', exp: Date.now() + UMUR_TOKEN_ADMIN }) };
+}
+
+/** Bangun baris rekap untuk semua siswa yang punya nilai (semester aktif). */
+function rekap_() {
+  var c = cfg_(), K = c.KKTP_NUM, hariIni = today_();
+  var subs = kumpulSemua_().filter(function (s) { return s.semester === c.SEMESTER; });
+  var buka = bukaKhusus_();
+  var ases = asesmen_();
+  var out = [];
+  ['VII', 'VIII', 'IX'].forEach(function (jen) {
+    var nil = nilai_(jen);
+    var aj = ases.filter(function (a) { return a.jenjang === jen; });
+    Object.keys(nil).forEach(function (key) {
+      var s = nil[key];
+      if (c.KELAS_LIST.map(norm_).indexOf(s.kelas) < 0) return;
+      aj.forEach(function (a) {
+        var asli = s.nilai[a.nama];
+        if (asli === null || asli === undefined) return;
+        var st = statusSiswa_(a, s.kelas, s.absen, asli, subs, K, buka, hariIni);
+        var acuan = st.disetujui || (st.terakhir && st.terakhir.status !== 'DRAF' ? st.terakhir : null);
+        var akhir = asli >= K ? asli : (st.disetujui ? K : asli);
+        out.push({
+          kelas: s.kelas, absen: s.absen, nama: s.nama, asesmenId: a.id, asesmen: a.nama,
+          nilaiAsli: bulat_(asli), nilaiRemidi: acuan ? acuan.nilai : null, percobaan: st.percobaan,
+          status: st.kode, nilaiAkhir: bulat_(akhir), foto: acuan ? acuan.foto : []
+        });
+      });
+    });
+  });
+  out.sort(function (a, b) { return a.kelas < b.kelas ? -1 : a.kelas > b.kelas ? 1 : a.absen - b.absen; });
+  return out;
+}
+
+var LABEL_STATUS = {
+  TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Verifikasi',
+  DITOLAK: 'Foto Ditolak', DRAF: 'Sedang Mengunggah', REMIDI: 'Belum Tuntas', DITUTUP: 'Belum Tuntas (Ditutup)'
+};
+
+function tulisRekap_() {
+  var r = rekap_();
+  var sh = sheet_(SH.rekap);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 10).clearContent();
+  if (!r.length) return;
+  sh.getRange(2, 1, r.length, 10).setValues(r.map(function (x) {
+    return [x.kelas, x.absen, x.nama, x.asesmen, x.nilaiAsli, x.nilaiRemidi === null ? '' : x.nilaiRemidi,
+            x.percobaan, LABEL_STATUS[x.status] || x.status, x.nilaiAkhir, x.foto.join('\n')];
+  }));
+}
+
+function apiAdminData(d, tok) {
+  admin_(tok);
+  var c = cfg_();
+  var kumpul = kumpulSemua_().filter(function (s) { return d.semuaSemester || s.semester === c.SEMESTER; });
+  var jumlahSoal = {};
+  rows_(SH.soal).forEach(function (r) { var id = String(r[0]).trim(); if (id) jumlahSoal[id] = (jumlahSoal[id] || 0) + 1; });
+  var setPublik = {};
+  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) { setPublik[k] = c[k] || ''; });
+  return {
+    pengaturan: setPublik, kktp: c.KKTP_NUM, kelas: c.KELAS_LIST, asesmen: asesmen_(), jumlahSoal: jumlahSoal,
+    pengumpulan: kumpul, rekap: rekap_(), bukaKhusus: bukaKhusus_(), hariIni: today_(),
+    spreadsheetUrl: ss_().getUrl()
+  };
+}
+
+function apiAdminFoto(d, tok) {
+  admin_(tok);
+  var k = cariKumpul_(d.id);
+  var ids = k.foto.map(idDariUrl_);
+  if (ids.indexOf(d.fileId) < 0) throw new Error('Foto tidak terkait pengumpulan ini.');
+  var f = DriveApp.getFileById(d.fileId);
+  var blob = f.getBlob();
+  return { nama: f.getName(), mime: blob.getContentType(), base64: Utilities.base64Encode(blob.getBytes()) };
+}
+
+function apiAdminVerifikasi(d, tok) {
+  admin_(tok);
+  var k = cariKumpul_(d.id);
+  if (k.status !== 'MENUNGGU' && k.status !== 'DISETUJUI' && k.status !== 'DITOLAK') {
+    throw new Error('Pengumpulan ini belum bisa diverifikasi (status: ' + k.status + ').');
+  }
+  var st = d.setuju ? 'DISETUJUI' : 'DITOLAK';
+  if (!d.setuju && !String(d.catatan || '').trim()) throw new Error('Tulis alasan penolakan agar siswa tahu apa yang harus diperbaiki.');
+  lock_(function () {
+    var sh = sheet_(SH.kumpul);
+    sh.getRange(k.row, KOL.status).setValue(st);
+    sh.getRange(k.row, KOL.catatan).setValue(String(d.catatan || ''));
+    sh.getRange(k.row, KOL.verif).setValue(now_());
+  });
+  try { tulisRekap_(); } catch (e) { }
+  return { status: st };
+}
+
+function apiAdminSimpanTanggal(d, tok) {
+  admin_(tok);
+  var peta = d.tanggal || {};
+  lock_(function () {
+    var sh = sheet_(SH.ases);
+    var v = sh.getDataRange().getValues();
+    for (var i = 1; i < v.length; i++) {
+      var id = String(v[i][0]).trim();
+      if (peta.hasOwnProperty(id)) sh.getRange(i + 1, 5).setNumberFormat('@').setValue(peta[id] || '');
+    }
+  });
+  return { ok: true };
+}
+
+function apiAdminSoal(d, tok) {
+  admin_(tok);
+  return { soal: soalAsesmen_(d.asesmen, true) };
+}
+
+function apiAdminSimpanSoal(d, tok) {
+  admin_(tok);
+  var id = String(d.asesmen || '').trim();
+  if (!asesmen_().some(function (a) { return a.id === id; })) throw new Error('Asesmen tidak dikenal.');
+  var list = d.soal || [];
+  list.forEach(function (s, i) {
+    if (!String(s.soal || '').trim() && !s.gambar) throw new Error('Soal nomor ' + (i + 1) + ' masih kosong.');
+    if (['A', 'B', 'C', 'D'].indexOf(norm_(s.kunci)) < 0) throw new Error('Kunci soal nomor ' + (i + 1) + ' belum dipilih.');
+  });
+  lock_(function () {
+    var sh = sheet_(SH.soal);
+    var v = sh.getDataRange().getValues();
+    for (var r = v.length - 1; r >= 1; r--) {
+      if (String(v[r][0]).trim() === id) sh.deleteRow(r + 1);
+    }
+    if (list.length) {
+      var start = sh.getLastRow() + 1;
+      var rng = sh.getRange(start, 1, list.length, 9);
+      rng.setNumberFormat('@');
+      rng.setValues(list.map(function (s, i) {
+        var o = s.opsi || {};
+        return [id, String(i + 1), s.soal || '', s.gambar || '', o.A || '', o.B || '', o.C || '', o.D || '', norm_(s.kunci)];
+      }));
+    }
+  });
+  var c = CacheService.getScriptCache();
+  c.removeAll(['soal_' + id, 'soal_' + id + '_k']);
+  return { jumlah: list.length };
+}
+
+function apiAdminUnggahGambar(d, tok) {
+  admin_(tok);
+  var blob = Utilities.newBlob(Utilities.base64Decode(d.base64), d.mime || 'image/png', d.nama || 'gambar.png');
+  var f = folderGambarSoal_().createFile(blob);
+  return { fileId: f.getId() };
+}
+
+/**
+ * Impor nilai: d = { jenjang: 'VII', asesmen: 'Aljabar', baris: [{kelas, absen, nilai}] }
+ * Nilai ditulis ke sheet "Nilai VII"/"Nilai VIII" pada kolom bernama sama dengan asesmen.
+ */
+function apiAdminImporNilai(d, tok) {
+  admin_(tok);
+  var jen = norm_(d.jenjang);
+  var sh = sheet_(sheetNilai_(jen));
+  var ases = asesmen_().filter(function (a) { return a.jenjang === jen && a.nama === d.asesmen; })[0];
+  if (!ases) throw new Error('Asesmen tidak dikenal untuk jenjang ' + jen + '.');
+  var ssoAll = sso_();
+  return lock_(function () {
+    var v = sh.getDataRange().getValues();
+    var h = v[0].map(function (x) { return String(x).trim(); });
+    var col = h.indexOf(ases.nama);
+    if (col < 0) { col = h.length; sh.getRange(1, col + 1).setValue(ases.nama); }
+    var idx = {};
+    for (var i = 1; i < v.length; i++) if (v[i][0]) idx[norm_(v[i][0]) + '|' + parseInt(v[i][1], 10)] = i + 1;
+    var ok = 0, gagal = [];
+    (d.baris || []).forEach(function (b) {
+      var kelas = norm_(b.kelas), absen = parseInt(b.absen, 10), n = num_(b.nilai);
+      if (!kelas || isNaN(absen) || n === null) { gagal.push(b); return; }
+      if (jenjang_(kelas) !== jen) { gagal.push(b); return; }
+      var row = idx[kelas + '|' + absen];
+      if (!row) {
+        var s = ssoAll.filter(function (x) { return x.kelasSSO === kelasSSO_(kelas) && x.absen === absen; })[0];
+        row = sh.getLastRow() + 1;
+        sh.getRange(row, 1, 1, 3).setValues([[kelas, absen, s ? s.nama : (b.nama || '')]]);
+        idx[kelas + '|' + absen] = row;
+      }
+      sh.getRange(row, col + 1).setValue(n);
+      ok++;
+    });
+    return { berhasil: ok, gagal: gagal.length };
+  });
+}
+
+function apiAdminPassword(d, tok) {
+  admin_(tok);
+  var kelasList = cfg_().KELAS_LIST.map(function (k) { return { kelas: norm_(k), sso: kelasSSO_(k) }; });
+  var out = [];
+  sso_().forEach(function (s) {
+    var k = kelasList.filter(function (x) { return x.sso === s.kelasSSO; })[0];
+    if (k) out.push({ kelas: k.kelas, absen: s.absen, nama: s.nama, panggilan: s.panggilan, password: s.password });
+  });
+  return out;
+}
+
+function apiAdminBukaKhusus(d, tok) {
+  admin_(tok);
+  if (!d.asesmen || !d.kelas || !d.absen) throw new Error('Lengkapi asesmen, kelas, dan absen.');
+  lock_(function () {
+    var sh = sheet_(SH.buka);
+    var row = sh.getLastRow() + 1;
+    sh.getRange(row, 1, 1, 5).setNumberFormat('@').setValues([[d.asesmen, norm_(d.kelas), String(d.absen), d.sampai || '', d.catatan || '']]);
+  });
+  return { ok: true };
+}
+
+function apiAdminHapusBukaKhusus(d, tok) {
+  admin_(tok);
+  lock_(function () {
+    var b = bukaKhusus_().filter(function (x) { return x.row === d.row; })[0];
+    if (!b || b.asesmen !== d.asesmen || b.kelas !== norm_(d.kelas) || b.absen !== parseInt(d.absen, 10)) {
+      throw new Error('Data sudah berubah. Muat ulang halaman.');
+    }
+    sheet_(SH.buka).deleteRow(d.row);
+  });
+  return { ok: true };
+}
+
+function apiAdminSimpanPengaturan(d, tok) {
+  admin_(tok);
+  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) {
+    if (d.hasOwnProperty(k)) setCfg_(k, String(d[k]).trim());
+  });
+  return { ok: true };
+}
+
+function apiAdminGantiSandi(d, tok) {
+  admin_(tok);
+  var c = cfg_();
+  if (sha256_(String(c.ADMIN_SALT) + String(d.lama || '')) !== String(c.ADMIN_HASH)) throw new Error('Sandi lama salah.');
+  if (String(d.baru || '').length < 6) throw new Error('Sandi baru minimal 6 karakter.');
+  var salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  setCfg_('ADMIN_SALT', salt);
+  setCfg_('ADMIN_HASH', sha256_(salt + String(d.baru)));
+  return { ok: true };
+}
+
+// ================================================================
+// MENU SPREADSHEET (untuk guru)
+// ================================================================
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Portal Remidi')
+    .addItem('Perbarui sheet Rekap', 'menuRekap')
+    .addItem('Cek koneksi (izin akses)', 'cekKoneksi')
+    .addItem('Kosongkan cache', 'menuCache')
+    .addToUi();
+}
+function menuRekap() { tulisRekap_(); SpreadsheetApp.getActive().toast('Sheet Rekap sudah diperbarui.'); }
+function menuCache() {
+  CacheService.getScriptCache().removeAll(['cfg']);
+  SpreadsheetApp.getActive().toast('Cache pengaturan dikosongkan. Cache soal hilang sendiri dalam 10 menit.');
+}
+
+/** Jalankan sekali dari editor untuk memberi izin akses Sheets & Drive. */
+function cekKoneksi() {
+  var c = cfg_();
+  var s = sso_();
+  var root = DriveApp.getFolderById(c.FOLDER_ID);
+  secret_();
+  ss_();
+  var pesan = 'OK. Database SSO terbaca (' + s.length + ' baris). Folder: ' + root.getName() + '.';
+  Logger.log(pesan);
+  try { SpreadsheetApp.getActive().toast(pesan); } catch (e) { }
+  return pesan;
+}

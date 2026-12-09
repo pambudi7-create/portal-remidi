@@ -1,0 +1,636 @@
+/* Halaman admin — Portal Remidi */
+(function () {
+  'use strict';
+  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, tglIndo } = window.U;
+  const view = $('#view');
+  const KEY = 'remidi_admin';
+
+  const A = {
+    token: (store.get(KEY) || {}).token || '',
+    data: null,
+    tab: store.get('remidi_admin_tab', 'verif'),
+    soalCache: {},    // asesmenId -> daftar soal + kunci
+    fotoCache: {},    // fileId -> objectURL
+    pw: null,         // daftar password (dimuat saat tab dibuka)
+    f: { vStatus: 'MENUNGGU', vAses: '', vKelas: '', rKelas: '', rAses: '' }
+  };
+
+  const LABEL = {
+    TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Verifikasi', DITOLAK: 'Foto Ditolak',
+    DRAF: 'Sedang Mengunggah', REMIDI: 'Belum Tuntas', DITUTUP: 'Belum Tuntas (Ditutup)',
+    DISETUJUI: 'Disetujui', BELUM_TUNTAS: 'Belum Tuntas'
+  };
+  const BADGE = {
+    TUNTAS: 'b-ok', TUNTAS_REMIDI: 'b-ok', DISETUJUI: 'b-ok', MENUNGGU: 'b-tunggu', DRAF: 'b-tutup',
+    DITOLAK: 'b-tolak', REMIDI: 'b-remidi', BELUM_TUNTAS: 'b-remidi', DITUTUP: 'b-tutup'
+  };
+  const badge = s => `<span class="badge ${BADGE[s] || ''}">${esc(LABEL[s] || s)}</span>`;
+  const fmt = n => n === null || n === undefined || n === '' ? '-' : String(Math.round(n * 100) / 100).replace('.', ',');
+  const asesNama = id => { const a = (A.data.asesmen || []).find(x => x.id === id); return a ? `${a.jenjang} · ${a.nama}` : id; };
+
+  function gagal(e) {
+    if (String(e && e.message).indexOf('SESI_HABIS') >= 0) {
+      store.del(KEY); A.token = ''; toast('Sesi admin berakhir. Masuk lagi.', true); showLogin(); return true;
+    }
+    toast(e.message, true);
+    return false;
+  }
+
+  $('#btnLogout').onclick = () => { store.del(KEY); A.token = ''; showLogin(); };
+  $('#btnRefresh').onclick = () => muat();
+
+  // ------------------------------------------------------------
+  // LOGIN
+  // ------------------------------------------------------------
+  function showLogin() {
+    $('#btnLogout').hidden = true; $('#btnRefresh').hidden = true;
+    view.innerHTML = `
+      <div style="max-width:420px;margin:40px auto 0">
+        <h1>Masuk sebagai guru</h1>
+        <p class="muted">Halaman ini khusus admin Portal Remidi.</p>
+        <form class="card" id="f">
+          <div class="field"><label class="lbl" for="s">Sandi admin</label>
+            <input id="s" class="input" type="password" autocomplete="current-password" required></div>
+          <button class="btn btn-primary btn-block" id="b">Masuk</button>
+        </form>
+      </div>`;
+    $('#s').focus();
+    $('#f').onsubmit = async (e) => {
+      e.preventDefault();
+      setBusy($('#b'), true, 'Memeriksa...');
+      try {
+        const r = await api('adminLogin', { sandi: $('#s').value });
+        A.token = r.token; store.set(KEY, { token: r.token });
+        muat();
+      } catch (er) { toast(er.message, true); setBusy($('#b'), false); }
+    };
+  }
+
+  async function muat(diam) {
+    $('#btnLogout').hidden = false; $('#btnRefresh').hidden = false;
+    if (!diam) view.innerHTML = loading('Memuat data...');
+    try {
+      A.data = await api('adminData', {}, A.token);
+      render();
+    } catch (e) { if (!gagal(e)) view.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+  }
+
+  // ------------------------------------------------------------
+  // KERANGKA TAB
+  // ------------------------------------------------------------
+  const TABS = [
+    ['verif', 'Verifikasi'], ['rekap', 'Rekap & Ekspor'], ['soal', 'Soal & Jadwal'],
+    ['nilai', 'Impor Nilai'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
+  ];
+  function render() {
+    const menunggu = A.data.pengumpulan.filter(p => p.status === 'MENUNGGU').length;
+    view.innerHTML = `
+      <div class="row between" style="margin-bottom:6px">
+        <div><h1>Portal Remidi</h1><div class="small muted">Semester ${esc(A.data.pengaturan.SEMESTER)} · KKTP ${A.data.kktp}</div></div>
+        <a class="btn btn-ghost btn-sm" href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">Buka spreadsheet</a>
+      </div>
+      <nav class="tabs" role="tablist">
+        ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}</button>`).join('')}
+      </nav>
+      <section id="tabBody"></section>`;
+    $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); render(); });
+    ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
+  }
+
+  const optKelas = (sel) => `<option value="">Semua kelas</option>` + A.data.kelas.map(k => `<option ${sel === k ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  const optAses = (sel, semua = true) => (semua ? `<option value="">Semua asesmen</option>` : '') +
+    A.data.asesmen.map(a => `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.jenjang + ' · ' + a.nama)}</option>`).join('');
+
+  // ------------------------------------------------------------
+  // TAB VERIFIKASI
+  // ------------------------------------------------------------
+  function tabVerif() {
+    const f = A.f;
+    const body = $('#tabBody');
+    const list = A.data.pengumpulan
+      .filter(p => !f.vStatus || p.status === f.vStatus)
+      .filter(p => !f.vAses || p.asesmen === f.vAses)
+      .filter(p => !f.vKelas || p.kelas === f.vKelas)
+      .sort((a, b) => f.vStatus === 'MENUNGGU' ? (a.waktu < b.waktu ? -1 : 1) : (a.waktu > b.waktu ? -1 : 1));
+    body.innerHTML = `
+      <div class="filters">
+        <select class="input" id="fs">
+          ${[['MENUNGGU', 'Menunggu verifikasi'], ['DISETUJUI', 'Disetujui'], ['DITOLAK', 'Ditolak'], ['BELUM_TUNTAS', 'Belum tuntas'], ['DRAF', 'Sedang mengunggah'], ['', 'Semua status']]
+            .map(([v, l]) => `<option value="${v}" ${f.vStatus === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        <select class="input" id="fa">${optAses(f.vAses)}</select>
+        <select class="input" id="fk">${optKelas(f.vKelas)}</select>
+      </div>
+      ${list.length ? `<div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Waktu</th><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Ke-</th><th>Nilai PG</th><th>Foto</th><th>Status</th></tr></thead>
+        <tbody>${list.map(p => `<tr class="click" data-id="${p.id}">
+          <td class="small">${esc(p.waktu)}</td><td>${esc(p.kelas)}</td><td class="num">${p.absen}</td><td>${esc(p.nama)}</td>
+          <td>${esc(asesNama(p.asesmen))}</td><td class="num">${p.percobaan}</td><td class="num"><b>${fmt(p.nilai)}</b></td>
+          <td class="num">${p.foto.length}</td><td>${badge(p.status)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="card soft muted">Tidak ada data untuk filter ini.</div>`}`;
+    $('#fs').onchange = e => { f.vStatus = e.target.value; tabVerif(); };
+    $('#fa').onchange = e => { f.vAses = e.target.value; tabVerif(); };
+    $('#fk').onchange = e => { f.vKelas = e.target.value; tabVerif(); };
+    $$('tr[data-id]', body).forEach(tr => tr.onclick = () => detail(tr.dataset.id, list.map(x => x.id)));
+  }
+
+  async function soalDengan(asesId) {
+    if (!A.soalCache[asesId]) A.soalCache[asesId] = (await api('adminSoal', { asesmen: asesId }, A.token)).soal;
+    return A.soalCache[asesId];
+  }
+
+  async function fotoUrl(id, fileId) {
+    if (A.fotoCache[fileId]) return A.fotoCache[fileId];
+    const r = await api('adminFoto', { id, fileId }, A.token);
+    const bin = atob(r.base64); const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([arr], { type: r.mime }));
+    A.fotoCache[fileId] = url;
+    return url;
+  }
+
+  async function detail(id, urutan) {
+    const p = A.data.pengumpulan.find(x => x.id === id);
+    if (!p) return;
+    const m = document.createElement('div');
+    m.className = 'modal';
+    const idx = urutan.indexOf(id);
+    const bisaVerif = ['MENUNGGU', 'DISETUJUI', 'DITOLAK'].includes(p.status);
+    m.innerHTML = `<div class="modal-box big">
+      <div class="row between">
+        <div><h2 style="margin:0">${esc(p.nama)}</h2>
+          <div class="small muted">${esc(p.kelas)} · No. ${p.absen} · ${esc(asesNama(p.asesmen))} · percobaan ke-${p.percobaan} · ${esc(p.waktu)}</div></div>
+        <div class="row">
+          <button class="btn btn-ghost btn-sm" data-nav="-1" ${idx <= 0 ? 'disabled' : ''}>← Sebelumnya</button>
+          <button class="btn btn-ghost btn-sm" data-nav="1" ${idx >= urutan.length - 1 ? 'disabled' : ''}>Berikutnya →</button>
+          <button class="btn btn-ghost btn-sm" data-close>Tutup</button>
+        </div>
+      </div>
+      <div class="verif-grid mt">
+        <div>
+          <h3>Foto pekerjaan (${p.foto.length})</h3>
+          <div class="photos" id="photos">${p.foto.length ? p.foto.map((u, i) => `<div class="photo-slot" data-slot="${i}">${loading('Memuat foto ' + (i + 1) + '...')}</div>`).join('') : '<div class="card soft muted">Belum ada foto.</div>'}</div>
+          ${p.folder ? `<a class="small" href="${esc(p.folder)}" target="_blank" rel="noopener">Buka folder di Google Drive</a>` : ''}
+        </div>
+        <div>
+          <div class="stats" style="grid-template-columns:1fr 1fr">
+            <div class="stat"><div class="v">${fmt(p.nilai)}</div><div class="l">Nilai PG (${p.benar ?? '-'} / ${p.jumlah ?? '-'} benar)</div></div>
+            <div class="stat"><div class="v" style="font-size:16px;padding-top:6px">${badge(p.status)}</div><div class="l">Status</div></div>
+          </div>
+          <h3>Jawaban siswa</h3>
+          <div id="ans">${loading('Memuat kunci...')}</div>
+          ${bisaVerif ? `
+          <div class="field mt"><label class="lbl" for="cat">Catatan untuk siswa <span class="tiny">(wajib jika ditolak)</span></label>
+            <textarea id="cat" class="input" rows="3" placeholder="Contoh: Foto halaman 2 buram, tolong foto ulang dengan cahaya terang.">${esc(p.catatan)}</textarea></div>
+          <div class="row">
+            <button class="btn btn-danger grow" id="tolak">Tolak, minta foto ulang</button>
+            <button class="btn btn-ok grow" id="setuju">Setujui (nilai akhir ${A.data.kktp})</button>
+          </div>
+          ${p.verif ? `<div class="tiny mt">Terakhir diverifikasi ${esc(p.verif)}</div>` : ''}` :
+          `<div class="notice mt">${p.status === 'BELUM_TUNTAS' ? 'Nilai PG di bawah KKTP, jadi siswa mengulang. Tidak perlu diverifikasi.' : 'Siswa belum menyelesaikan pengiriman foto.'}</div>`}
+        </div>
+      </div></div>`;
+    document.body.appendChild(m);
+    const tutup = () => m.remove();
+    $('[data-close]', m).onclick = tutup;
+    m.addEventListener('click', e => { if (e.target === m) tutup(); });
+    $$('[data-nav]', m).forEach(b => b.onclick = () => { tutup(); detail(urutan[idx + +b.dataset.nav], urutan); });
+
+    // jawaban vs kunci
+    soalDengan(p.asesmen).then(soal => {
+      const jw = p.jawaban.split('');
+      $('#ans', m).innerHTML = `<div class="ans-grid">${soal.map((s, i) => {
+        const j = jw[i] || '-'; const ok = j === s.kunci;
+        return `<div class="ans ${ok ? 'ok' : 'no'}"><span class="tiny">No ${i + 1}</span><b>${esc(j)}</b><span class="tiny">kunci ${esc(s.kunci)}</span></div>`;
+      }).join('')}</div>`;
+    }).catch(e => { $('#ans', m).innerHTML = `<div class="notice err">${esc(e.message)}</div>`; });
+
+    // foto satu per satu
+    (async () => {
+      for (let i = 0; i < p.foto.length; i++) {
+        const slot = $(`[data-slot="${i}"]`, m);
+        const fileId = (p.foto[i].match(/[-\w]{25,}/) || [])[0];
+        try {
+          const url = await fotoUrl(p.id, fileId);
+          if (!slot.isConnected) return;
+          slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}">`;
+          $('img', slot).onclick = () => viewer(url, `${p.nama} · foto ${i + 1}`);
+        } catch (e) {
+          if (slot.isConnected) slot.innerHTML = `<div class="small muted" style="padding:16px">Gagal memuat. <a href="${esc(p.foto[i])}" target="_blank" rel="noopener">Buka di Drive</a></div>`;
+        }
+      }
+    })();
+
+    if (bisaVerif) {
+      const aksi = async (setuju, btn) => {
+        setBusy(btn, true, 'Menyimpan...');
+        try {
+          const r = await api('adminVerifikasi', { id: p.id, setuju, catatan: $('#cat', m).value }, A.token);
+          p.status = r.status; p.catatan = $('#cat', m).value;
+          toast(setuju ? 'Disetujui.' : 'Ditolak. Siswa diminta unggah ulang foto.');
+          tutup();
+          const next = urutan[idx + 1];
+          await muat(true);
+          if (next && A.f.vStatus === 'MENUNGGU') {
+            const sisa = A.data.pengumpulan.filter(x => x.status === 'MENUNGGU').map(x => x.id);
+            if (sisa.includes(next)) detail(next, urutan.filter(x => sisa.includes(x)));
+          }
+        } catch (e) { setBusy(btn, false); gagal(e); }
+      };
+      $('#setuju', m).onclick = e => aksi(true, e.currentTarget);
+      $('#tolak', m).onclick = e => aksi(false, e.currentTarget);
+    }
+  }
+
+  // ------------------------------------------------------------
+  // TAB REKAP
+  // ------------------------------------------------------------
+  function tabRekap() {
+    const f = A.f;
+    const rows = A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rAses || r.asesmenId === f.rAses));
+    const hit = k => rows.filter(r => k.includes(r.status)).length;
+    $('#tabBody').innerHTML = `
+      <div class="filters">
+        <select class="input" id="rk">${optKelas(f.rKelas)}</select>
+        <select class="input" id="ra">${optAses(f.rAses)}</select>
+        <div class="spacer grow"></div>
+        <button class="btn btn-primary btn-sm" id="xls">Ekspor Excel</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="v">${rows.length}</div><div class="l">Data nilai</div></div>
+        <div class="stat"><div class="v">${hit(['TUNTAS'])}</div><div class="l">Tuntas sejak awal</div></div>
+        <div class="stat"><div class="v">${hit(['TUNTAS_REMIDI'])}</div><div class="l">Tuntas lewat remidi</div></div>
+        <div class="stat accent"><div class="v">${hit(['REMIDI', 'DITUTUP', 'DITOLAK', 'DRAF'])}</div><div class="l">Masih remidi</div></div>
+        <div class="stat"><div class="v">${hit(['MENUNGGU'])}</div><div class="l">Menunggu verifikasi</div></div>
+      </div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td><td>${esc(r.asesmen)}</td>
+          <td class="num">${fmt(r.nilaiAsli)}</td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
+          <td>${badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')}</tbody></table></div>`;
+    $('#rk').onchange = e => { f.rKelas = e.target.value; tabRekap(); };
+    $('#ra').onchange = e => { f.rAses = e.target.value; tabRekap(); };
+    $('#xls').onclick = () => ekspor(rows);
+  }
+
+  function ekspor(rows) {
+    if (!window.XLSX) { toast('Pustaka Excel belum termuat. Periksa koneksi.', true); return; }
+    if (!rows.length) { toast('Tidak ada data untuk diekspor.', true); return; }
+    const wb = XLSX.utils.book_new();
+    const kelasList = [...new Set(rows.map(r => r.kelas))];
+    kelasList.forEach(k => {
+      const rk = rows.filter(r => r.kelas === k);
+      const asesList = [...new Set(rk.map(r => r.asesmen))];
+      const header = ['No. Absen', 'Nama'];
+      asesList.forEach(a => header.push(`${a} - Nilai Asli`, `${a} - Nilai Remidi`, `${a} - Percobaan`, `${a} - Status`, `${a} - Nilai Akhir`, `${a} - Link Foto`));
+      const siswa = [...new Map(rk.map(r => [r.absen, r.nama])).entries()].sort((a, b) => a[0] - b[0]);
+      const aoa = [header];
+      siswa.forEach(([absen, nama]) => {
+        const row = [absen, nama];
+        asesList.forEach(a => {
+          const r = rk.find(x => x.absen === absen && x.asesmen === a);
+          if (!r) { row.push('', '', '', '', '', ''); return; }
+          row.push(r.nilaiAsli, r.nilaiRemidi ?? '', r.percobaan || '', LABEL[r.status] || r.status, r.nilaiAkhir, (r.foto || []).join(' '));
+        });
+        aoa.push(row);
+      });
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = header.map((h, i) => ({ wch: i === 1 ? 34 : Math.max(10, Math.min(28, h.length)) }));
+      XLSX.utils.book_append_sheet(wb, ws, k.slice(0, 31));
+    });
+    const sem = String(A.data.pengaturan.SEMESTER || '').replace(/[\/\\]/g, '-');
+    XLSX.writeFile(wb, `Rekap Remidi ${sem} ${A.data.hariIni}.xlsx`);
+  }
+
+  // ------------------------------------------------------------
+  // TAB SOAL & JADWAL
+  // ------------------------------------------------------------
+  function tabSoal() {
+    const d = A.data;
+    const jen = [...new Set(d.asesmen.map(a => a.jenjang))];
+    $('#tabBody').innerHTML = `
+      ${jen.map(j => `
+        <h2 class="mt">Kelas ${esc(j)}</h2>
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr><th>Asesmen</th><th>Jumlah soal</th><th>Tanggal tutup</th><th></th></tr></thead>
+          <tbody>${d.asesmen.filter(a => a.jenjang === j).map(a => `<tr>
+            <td><b>${esc(a.nama)}</b><div class="tiny">${esc(a.id)}</div></td>
+            <td class="num">${d.jumlahSoal[a.id] || 0}</td>
+            <td><input type="date" class="input" style="max-width:180px;padding:7px 10px" data-tgl="${a.id}" value="${esc(a.tutup)}">
+              ${a.tutup && a.tutup < d.hariIni ? '<div class="tiny" style="color:var(--merah)">Sudah lewat</div>' : ''}</td>
+            <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-edit="${a.id}">Kelola soal</button></td></tr>`).join('')}
+          </tbody></table></div>`).join('')}
+      <div class="row mt"><button class="btn btn-primary" id="simpanTgl">Simpan tanggal tutup</button>
+        <span class="small muted">Kosongkan tanggal jika remidi dibuka tanpa batas. Remidi masih bisa dikerjakan sampai akhir tanggal tutup.</span></div>
+
+      <h2 class="mt-l">Buka khusus</h2>
+      <p class="small muted" style="margin-top:-6px">Untuk siswa tertentu yang perlu mengerjakan setelah tanggal tutup.</p>
+      <div class="card">
+        <div class="filters" style="margin:0">
+          <select class="input" id="bkA">${optAses('', false)}</select>
+          <select class="input" id="bkK">${A.data.kelas.map(k => `<option>${esc(k)}</option>`).join('')}</select>
+          <input class="input" id="bkN" type="number" min="1" max="60" placeholder="No. absen" style="max-width:120px">
+          <input class="input" id="bkS" type="date" title="Sampai tanggal (kosong = tanpa batas)" style="max-width:170px">
+          <input class="input" id="bkC" placeholder="Catatan (opsional)">
+          <button class="btn btn-accent btn-sm" id="bkAdd">Tambah</button>
+        </div>
+      </div>
+      ${d.bukaKhusus.length ? `<div class="table-wrap mt"><table class="tbl">
+        <thead><tr><th>Asesmen</th><th>Kelas</th><th>Abs</th><th>Sampai</th><th>Catatan</th><th></th></tr></thead>
+        <tbody>${d.bukaKhusus.map(b => `<tr><td>${esc(asesNama(b.asesmen))}</td><td>${esc(b.kelas)}</td><td class="num">${b.absen}</td>
+          <td>${b.sampai ? tglIndo(b.sampai) : 'Tanpa batas'}</td><td>${esc(b.catatan)}</td>
+          <td style="text-align:right"><button class="btn btn-danger btn-sm" data-hapus="${b.row}">Hapus</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+
+    $('#simpanTgl').onclick = async (e) => {
+      const tanggal = {};
+      $$('[data-tgl]').forEach(i => tanggal[i.dataset.tgl] = i.value);
+      setBusy(e.currentTarget, true, 'Menyimpan...');
+      try { await api('adminSimpanTanggal', { tanggal }, A.token); toast('Tanggal tutup tersimpan.'); await muat(true); }
+      catch (er) { gagal(er); setBusy(e.currentTarget, false); }
+    };
+    $$('[data-edit]').forEach(b => b.onclick = () => editorSoal(b.dataset.edit));
+    $('#bkAdd').onclick = async (e) => {
+      const data = { asesmen: $('#bkA').value, kelas: $('#bkK').value, absen: $('#bkN').value, sampai: $('#bkS').value, catatan: $('#bkC').value };
+      if (!data.absen) { toast('Isi nomor absen.', true); return; }
+      setBusy(e.currentTarget, true);
+      try { await api('adminBukaKhusus', data, A.token); toast('Akses khusus ditambahkan.'); await muat(true); }
+      catch (er) { gagal(er); setBusy(e.currentTarget, false); }
+    };
+    $$('[data-hapus]').forEach(b => b.onclick = async () => {
+      const bk = d.bukaKhusus.find(x => String(x.row) === b.dataset.hapus);
+      if (!await confirmBox({ title: 'Hapus akses khusus?', body: `${esc(bk.kelas)} no. ${bk.absen} untuk ${esc(asesNama(bk.asesmen))}.`, ok: 'Hapus', okClass: 'btn-danger' })) return;
+      try { await api('adminHapusBukaKhusus', bk, A.token); toast('Dihapus.'); await muat(true); } catch (er) { gagal(er); }
+    });
+  }
+
+  // ---------- editor soal ----------
+  async function editorSoal(asesId) {
+    const body = $('#tabBody');
+    body.innerHTML = loading('Memuat soal...');
+    let soal;
+    try { soal = JSON.parse(JSON.stringify(await soalDengan(asesId))); }
+    catch (e) { gagal(e); return; }
+    if (!soal.length) soal.push(baru());
+    let kotor = false;
+
+    function baru() { return { soal: '', gambar: '', gambarData: '', opsi: { A: '', B: '', C: '', D: '' }, kunci: '' }; }
+
+    function gambar() {
+      body.innerHTML = `
+        <div class="row between">
+          <div><button class="link-btn small" id="back">← Kembali ke daftar asesmen</button>
+            <h2 class="mt" style="margin-bottom:2px">Soal ${esc(asesNama(asesId))}</h2>
+            <div class="small muted">${soal.length} soal · pilihan ganda A–D</div></div>
+          <button class="btn btn-primary" id="save">Simpan semua soal</button>
+        </div>
+        <div class="notice mt small">
+          Rumus ditulis dengan LaTeX di antara tanda dolar, misalnya <code class="kbd">$\\frac{3}{4}$</code>, <code class="kbd">$x^2 + 5x - 6 = 0$</code>,
+          <code class="kbd">$\\sqrt{144}$</code>. Pakai <code class="kbd">$$ ... $$</code> untuk rumus di baris sendiri. Pratinjau muncul di bawah kotak isian.
+        </div>
+        <div id="qList" class="mt"></div>
+        <button class="btn btn-ghost btn-block mt" id="add">+ Tambah soal</button>`;
+      const list = $('#qList');
+      list.innerHTML = soal.map((s, i) => `
+        <div class="editor-q" data-i="${i}">
+          <div class="head">
+            <b class="grow">Soal ${i + 1}</b>
+            <button class="btn btn-ghost btn-sm" data-up ${i === 0 ? 'disabled' : ''} title="Naikkan">↑</button>
+            <button class="btn btn-ghost btn-sm" data-down ${i === soal.length - 1 ? 'disabled' : ''} title="Turunkan">↓</button>
+            <button class="btn btn-danger btn-sm" data-del>Hapus</button>
+          </div>
+          <textarea class="input" data-f="soal" rows="3" placeholder="Tulis soal di sini...">${esc(s.soal)}</textarea>
+          <div class="preview" data-p="soal"></div>
+          <div class="row mt">
+            ${s.gambarData ? `<img src="${s.gambarData}" style="max-height:160px;border:1px solid var(--garis);border-radius:8px" alt="Gambar soal">` : ''}
+            <label class="btn btn-ghost btn-sm">${s.gambarData ? 'Ganti gambar' : '+ Tambah gambar'}<input type="file" accept="image/*" data-img hidden></label>
+            ${s.gambarData ? '<button class="btn btn-danger btn-sm" data-imgdel>Hapus gambar</button>' : ''}
+          </div>
+          <div class="small muted mt">Pilihan jawaban (klik huruf untuk menandai kunci):</div>
+          <div class="editor-opts mt">
+            ${['A', 'B', 'C', 'D'].map(k => `<div><div class="opt-in">
+              <button type="button" class="k ${s.kunci === k ? 'on' : ''}" data-key="${k}" title="Jadikan kunci">${k}</button>
+              <input class="input" data-o="${k}" value="${esc(s.opsi[k])}" placeholder="Pilihan ${k}"></div>
+              <div class="preview" data-p="${k}" style="margin-left:42px"></div></div>`).join('')}
+          </div>
+        </div>`).join('');
+
+      const preview = (card, i) => {
+        const s = soal[i];
+        const set = (k, v) => { const el = $(`[data-p="${k}"]`, card); el.textContent = v; math(el); };
+        set('soal', s.soal); ['A', 'B', 'C', 'D'].forEach(k => set(k, s.opsi[k]));
+      };
+
+      $$('.editor-q', list).forEach(card => {
+        const i = +card.dataset.i, s = soal[i];
+        preview(card, i);
+        let t;
+        const later = () => { kotor = true; clearTimeout(t); t = setTimeout(() => preview(card, i), 350); };
+        $('[data-f="soal"]', card).oninput = e => { s.soal = e.target.value; later(); };
+        $$('[data-o]', card).forEach(inp => inp.oninput = e => { s.opsi[inp.dataset.o] = e.target.value; later(); });
+        $$('[data-key]', card).forEach(b => b.onclick = () => {
+          s.kunci = b.dataset.key; kotor = true;
+          $$('[data-key]', card).forEach(x => x.classList.toggle('on', x === b));
+        });
+        $('[data-up]', card).onclick = () => { [soal[i - 1], soal[i]] = [soal[i], soal[i - 1]]; kotor = true; gambar(); };
+        $('[data-down]', card).onclick = () => { [soal[i + 1], soal[i]] = [soal[i], soal[i + 1]]; kotor = true; gambar(); };
+        $('[data-del]', card).onclick = async () => {
+          if (!await confirmBox({ title: `Hapus soal ${i + 1}?`, body: 'Soal ini akan dihapus dari daftar (baru tersimpan setelah menekan Simpan).', ok: 'Hapus', okClass: 'btn-danger' })) return;
+          soal.splice(i, 1); kotor = true; gambar();
+        };
+        $('[data-img]', card).onchange = async e => {
+          const file = e.target.files[0]; if (!file) return;
+          const lbl = e.target.closest('label');
+          lbl.classList.add('disabled'); lbl.firstChild.textContent = 'Mengunggah...';
+          try {
+            const { base64, mime, dataUrl } = await kecilkan(file, 1400);
+            const r = await api('adminUnggahGambar', { nama: file.name, mime, base64 }, A.token);
+            s.gambar = r.fileId; s.gambarData = dataUrl; kotor = true; gambar();
+          } catch (er) { gagal(er); lbl.firstChild.textContent = 'Coba lagi'; }
+        };
+        const del = $('[data-imgdel]', card);
+        if (del) del.onclick = () => { s.gambar = ''; s.gambarData = ''; kotor = true; gambar(); };
+      });
+
+      $('#add').onclick = () => { soal.push(baru()); kotor = true; gambar(); setTimeout(() => window.scrollTo(0, document.body.scrollHeight), 50); };
+      $('#back').onclick = async () => {
+        if (kotor && !await confirmBox({ title: 'Perubahan belum disimpan', body: 'Tinggalkan editor tanpa menyimpan?', ok: 'Tinggalkan', okClass: 'btn-danger' })) return;
+        tabSoal();
+      };
+      $('#save').onclick = async (e) => {
+        const btn = e.currentTarget;
+        setBusy(btn, true, 'Menyimpan...');
+        try {
+          const kirim = soal.map(s => ({ soal: s.soal, gambar: s.gambar, opsi: s.opsi, kunci: s.kunci }));
+          const r = await api('adminSimpanSoal', { asesmen: asesId, soal: kirim }, A.token);
+          A.soalCache[asesId] = soal.map((s, i) => ({ ...s, no: i + 1 }));
+          A.data.jumlahSoal[asesId] = r.jumlah;
+          kotor = false;
+          toast(`${r.jumlah} soal tersimpan.`);
+        } catch (er) { gagal(er); }
+        setBusy(btn, false);
+      };
+    }
+    gambar();
+  }
+
+  /** Perkecil gambar soal agar cepat dimuat siswa (maks lebar `max` px). */
+  function kecilkan(file, max) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const skala = Math.min(1, max / img.width);
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * skala); c.height = Math.round(img.height * skala);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const png = /png|gif/.test(file.type);
+        const mime = png ? 'image/png' : 'image/jpeg';
+        const dataUrl = c.toDataURL(mime, 0.9);
+        URL.revokeObjectURL(img.src);
+        resolve({ dataUrl, mime, base64: dataUrl.split(',')[1] });
+      };
+      img.onerror = () => reject(new Error('Gambar tidak bisa dibaca.'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  // ------------------------------------------------------------
+  // TAB IMPOR NILAI
+  // ------------------------------------------------------------
+  function tabNilai() {
+    $('#tabBody').innerHTML = `
+      <div class="card">
+        <div class="field"><label class="lbl" for="na">Asesmen</label>
+          <select class="input" id="na" style="max-width:360px">${optAses('', false)}</select></div>
+        <div class="field"><label class="lbl" for="nt">Tempel data dari Excel</label>
+          <textarea class="input" id="nt" rows="10" placeholder="VII A&#9;1&#9;ALYCIA AURALYA PRISCILIA&#9;80&#10;VII A&#9;2&#9;AQILA SYIFA ARYANI&#9;65"></textarea>
+          <div class="tiny" style="margin-top:6px">Salin kolom <b>Kelas, No. Absen, Nama, Nilai</b> dari Excel lalu tempel di sini (kolom Nama boleh tidak ikut). Nilai boleh memakai koma desimal.</div>
+        </div>
+        <div id="nPrev"></div>
+        <button class="btn btn-primary" id="nGo" disabled>Impor nilai</button>
+      </div>
+      <div class="notice mt small">Cara lain: isi langsung di tab <b>Nilai VII</b> atau <b>Nilai VIII</b> pada
+        <a href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">spreadsheet</a>. Nama kolom harus sama persis dengan nama asesmen.
+        Asesmen baru tampil ke siswa setelah nilainya terisi.</div>`;
+
+    let parsed = [];
+    const parse = () => {
+      const a = A.data.asesmen.find(x => x.id === $('#na').value);
+      parsed = $('#nt').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+        let c = l.split('\t'); if (c.length < 3) c = l.split(';');
+        c = c.map(x => x.trim());
+        let kelas = c[0].toUpperCase().replace(/\s+/g, ' ');
+        const m = kelas.replace(/\s/g, '').match(/^(VIII|VII|IX|7|8|9)([A-Z])$/);
+        if (m) kelas = ({ 7: 'VII', 8: 'VIII', 9: 'IX' }[m[1]] || m[1]) + ' ' + m[2];
+        return { kelas, absen: parseInt(c[1], 10), nama: c.length > 3 ? c[2] : '', nilai: c[c.length - 1] };
+      });
+      const valid = parsed.filter(p => p.kelas && !isNaN(p.absen) && !isNaN(parseFloat(String(p.nilai).replace(',', '.'))) && a && p.kelas.split(' ')[0] === a.jenjang);
+      $('#nPrev').innerHTML = parsed.length ? `<div class="notice ${valid.length === parsed.length ? 'ok' : 'warn'} small" style="margin-bottom:12px">
+        ${valid.length} dari ${parsed.length} baris siap diimpor ke <b>${esc(a ? a.jenjang + ' · ' + a.nama : '')}</b>.
+        ${valid.length < parsed.length ? 'Baris lain dilewati (format salah atau kelas tidak sesuai jenjang).' : ''}</div>` : '';
+      $('#nGo').disabled = !valid.length;
+      parsed = valid;
+    };
+    $('#nt').oninput = parse; $('#na').onchange = parse;
+    $('#nGo').onclick = async (e) => {
+      const a = A.data.asesmen.find(x => x.id === $('#na').value);
+      if (!await confirmBox({ title: 'Impor nilai?', body: `${parsed.length} nilai akan ditulis ke kolom <b>${esc(a.nama)}</b> di sheet Nilai ${esc(a.jenjang)}. Nilai lama pada siswa yang sama akan ditimpa.`, ok: 'Impor' })) return;
+      setBusy(e.currentTarget, true, 'Mengimpor...');
+      try {
+        const r = await api('adminImporNilai', { jenjang: a.jenjang, asesmen: a.nama, baris: parsed }, A.token);
+        toast(`${r.berhasil} nilai diimpor${r.gagal ? ', ' + r.gagal + ' dilewati' : ''}.`);
+        $('#nt').value = ''; parse();
+        await muat(true);
+      } catch (er) { gagal(er); }
+      setBusy(e.currentTarget, false);
+    };
+  }
+
+  // ------------------------------------------------------------
+  // TAB CEK PASSWORD
+  // ------------------------------------------------------------
+  async function tabPw() {
+    const body = $('#tabBody');
+    if (!A.pw) {
+      body.innerHTML = loading('Memuat data SSO...');
+      try { A.pw = await api('adminPassword', {}, A.token); } catch (e) { gagal(e); return; }
+    }
+    const linkSiswa = location.href.replace(/admin\.html.*$/, '');
+    body.innerHTML = `
+      <div class="filters">
+        <select class="input" id="pk">${optKelas(A.f.pKelas || '')}</select>
+        <input class="input grow" id="pq" placeholder="Cari nama atau no. absen..." value="${esc(A.f.pQ || '')}">
+      </div>
+      <div id="pList"></div>`;
+    const draw = () => {
+      const k = $('#pk').value, q = $('#pq').value.trim().toUpperCase();
+      A.f.pKelas = k; A.f.pQ = q;
+      const rows = A.pw.filter(s => (!k || s.kelas === k) && (!q || s.nama.toUpperCase().includes(q) || String(s.absen) === q));
+      $('#pList').innerHTML = rows.length ? `<div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Password</th><th></th></tr></thead>
+        <tbody>${rows.slice(0, 200).map((s, i) => `<tr><td>${esc(s.kelas)}</td><td class="num">${s.absen}</td><td>${esc(s.nama)}</td>
+          <td class="pw">${esc(s.password)}</td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-sm" data-c="${i}" data-mode="pw">Salin password</button>
+          <button class="btn btn-primary btn-sm" data-c="${i}" data-mode="msg">Salin pesan WA</button></td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="card soft muted">Tidak ditemukan.</div>`;
+      $$('[data-c]').forEach(b => b.onclick = async () => {
+        const s = rows[+b.dataset.c];
+        const teks = b.dataset.mode === 'pw' ? s.password :
+          `Halo ${s.panggilan || s.nama}, ini password Portal Remidi kamu:\n\n${s.password}\n\nMasuk di ${linkSiswa}\nPilih kelas ${s.kelas}, nama ${s.nama}, lalu masukkan password di atas. Jangan dibagikan ke teman ya.`;
+        try { await navigator.clipboard.writeText(teks); toast('Tersalin. Tinggal tempel di WhatsApp.'); }
+        catch (e) { window.prompt('Salin teks berikut:', teks); }
+      });
+    };
+    $('#pk').onchange = draw; $('#pq').oninput = draw;
+    draw();
+  }
+
+  // ------------------------------------------------------------
+  // TAB PENGATURAN
+  // ------------------------------------------------------------
+  function tabSet() {
+    const p = A.data.pengaturan;
+    $('#tabBody').innerHTML = `
+      <div class="card" style="max-width:640px">
+        <h2>Pengaturan aplikasi</h2>
+        <form id="fs">
+          <div class="field"><label class="lbl">Nama aplikasi</label><input class="input" name="NAMA_APLIKASI" value="${esc(p.NAMA_APLIKASI)}"></div>
+          <div class="field"><label class="lbl">Semester aktif</label><input class="input" name="SEMESTER" value="${esc(p.SEMESTER)}">
+            <div class="tiny">Saat semester baru: ganti teks ini (misal 2026/2027 Genap), lalu impor nilai baru. Data pengumpulan semester lama tetap tersimpan.</div></div>
+          <div class="field"><label class="lbl">KKTP</label><input class="input" name="KKTP" type="number" min="0" max="100" value="${esc(p.KKTP)}"></div>
+          <div class="field"><label class="lbl">Nomor WA guru (format 62...)</label><input class="input" name="WA_GURU" value="${esc(p.WA_GURU)}"></div>
+          <div class="field"><label class="lbl">Daftar kelas (pisahkan dengan koma)</label><input class="input" name="KELAS" value="${esc(p.KELAS)}"></div>
+          <button class="btn btn-primary" id="bs">Simpan pengaturan</button>
+        </form>
+      </div>
+      <div class="card mt" style="max-width:640px">
+        <h2>Ganti sandi admin</h2>
+        <form id="fp">
+          <div class="field"><label class="lbl">Sandi lama</label><input class="input" type="password" name="lama" required autocomplete="current-password"></div>
+          <div class="field"><label class="lbl">Sandi baru (min. 6 karakter)</label><input class="input" type="password" name="baru" required minlength="6" autocomplete="new-password"></div>
+          <button class="btn btn-ghost" id="bp">Ganti sandi</button>
+        </form>
+      </div>
+      <p class="small muted mt">Link untuk siswa: <a href="${esc(location.href.replace(/admin\.html.*$/, ''))}" target="_blank" rel="noopener">${esc(location.href.replace(/admin\.html.*$/, ''))}</a></p>`;
+    $('#fs').onsubmit = async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.target).entries());
+      setBusy($('#bs'), true, 'Menyimpan...');
+      try { await api('adminSimpanPengaturan', data, A.token); toast('Pengaturan tersimpan.'); await muat(true); }
+      catch (er) { gagal(er); setBusy($('#bs'), false); }
+    };
+    $('#fp').onsubmit = async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.target).entries());
+      setBusy($('#bp'), true, 'Menyimpan...');
+      try { await api('adminGantiSandi', data, A.token); toast('Sandi admin diganti.'); e.target.reset(); }
+      catch (er) { gagal(er); }
+      setBusy($('#bp'), false);
+    };
+  }
+
+  // ------------------------------------------------------------
+  if (A.token) muat(); else showLogin();
+})();
