@@ -45,15 +45,18 @@
   function showLogin() {
     $('#btnLogout').hidden = true; $('#btnRefresh').hidden = true;
     view.innerHTML = `
-      <div style="max-width:420px;margin:40px auto 0">
-        <h1>Masuk sebagai guru</h1>
-        <p class="muted">Halaman ini khusus admin Portal Remidi.</p>
-        <form class="card" id="f">
+      <section class="login">
+        <header class="page-head">
+          <p class="eyebrow">Khusus guru</p>
+          <h1>Masuk admin</h1>
+          <p class="lead">Kelola soal, verifikasi foto, dan rekap nilai remidi.</p>
+        </header>
+        <form class="form" id="f">
           <div class="field"><label class="lbl" for="s">Sandi admin</label>
             <input id="s" class="input" type="password" autocomplete="current-password" required></div>
-          <button class="btn btn-primary btn-block" id="b">Masuk</button>
+          <button class="btn btn-primary btn-block btn-lg" id="b">Masuk</button>
         </form>
-      </div>`;
+      </section>`;
     $('#s').focus();
     $('#f').onsubmit = async (e) => {
       e.preventDefault();

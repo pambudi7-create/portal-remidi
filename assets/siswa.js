@@ -4,6 +4,16 @@
   const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo } = window.U;
   const view = $('#view');
   const KEY_SESI = 'remidi_sesi';
+  const svg = (p, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  const ICON = {
+    eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    eyeOff: svg('<path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M2 2l20 20"/>'),
+    arrow: svg('<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>'),
+    back: svg('<path d="M19 12H5"/><path d="M11 18l-6-6 6-6"/>'),
+    check: svg('<path d="M20 6L9 17l-5-5"/>', 'ico ico-lg'),
+    retry: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', 'ico ico-lg'),
+    camera: svg('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>', 'ico ico-lg')
+  };
 
   const S = {
     sesi: store.get(KEY_SESI),   // { token, siswa }
@@ -57,35 +67,48 @@
       return;
     }
     const st = { kelas: '', siswa: null, daftar: [] };
+    const daftarCache = {};
 
     view.innerHTML = `
-      <div class="hero">
-        <h1>Masuk ke Portal Remidi</h1>
-        <p class="muted" style="margin:0">Pilih kelas dan namamu, lalu masukkan password SSO.</p>
-      </div>
-      <div class="card">
-        <div class="field">
-          <label class="lbl">1. Kelas</label>
-          <div class="chips" id="kelasChips">
-            ${S.info.kelas.map(k => `<button type="button" class="chip" data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="field" id="stepNama" hidden>
-          <label class="lbl">2. Nama</label>
-          <div id="namaBox"></div>
-        </div>
-        <form id="stepPw" hidden>
+      <section class="login">
+        <header class="page-head">
+          <p class="eyebrow">Matematika · Semester ${esc(S.info.semester || '')}</p>
+          <h1>Masuk</h1>
+          <p class="lead">Pilih kelas dan namamu, lalu masukkan password SSO.</p>
+        </header>
+        <form id="fLogin" class="form" novalidate>
           <div class="field">
-            <label class="lbl" for="pw">3. Password</label>
-            <input id="pw" class="input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Password SSO" required>
+            <label class="lbl" for="selKelas">Kelas</label>
+            <div class="select-wrap">
+              <select id="selKelas" class="input" required>
+                <option value="" selected disabled>Pilih kelas</option>
+                ${S.info.kelas.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}
+              </select>
+            </div>
           </div>
-          <button class="btn btn-primary btn-block" id="btnMasuk" type="submit">Masuk</button>
-          <div id="loginErr" class="notice err mt" hidden></div>
+          <div class="field">
+            <label class="lbl" for="selNama">Nama</label>
+            <div class="select-wrap">
+              <select id="selNama" class="input" required disabled>
+                <option value="" selected disabled>Pilih kelas dulu</option>
+              </select>
+            </div>
+            <p class="hint" id="namaHint" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label class="lbl" for="pw">Password</label>
+            <div class="input-group">
+              <input id="pw" class="input" type="password" inputmode="numeric" autocomplete="current-password" required disabled>
+              <button type="button" class="input-addon" id="togglePw" aria-label="Tampilkan password" aria-pressed="false" disabled>${ICON.eye}</button>
+            </div>
+          </div>
+          <p id="loginErr" class="field-error" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block btn-lg" id="btnMasuk" type="submit" disabled>Masuk</button>
         </form>
-      </div>
-      <p class="small muted mt" style="text-align:center">
-        Lupa password? <a id="lupaPw" href="#" target="_blank" rel="noopener">Hubungi guru lewat WhatsApp</a>
-      </p>`;
+        <p class="help-line">Lupa password? <a id="lupaPw" href="#" target="_blank" rel="noopener">Hubungi guru lewat WhatsApp</a></p>
+      </section>`;
+
+    const selKelas = $('#selKelas'), selNama = $('#selNama'), pw = $('#pw'), btn = $('#btnMasuk');
 
     const updLupa = () => {
       const s = st.siswa;
@@ -94,42 +117,54 @@
         : `Halo Pak, saya lupa password Portal Remidi. Nama: ... Kelas: ... No. absen: ...`;
       $('#lupaPw').href = waLink(msg);
     };
-    updLupa();
-
-    $$('#kelasChips .chip').forEach(b => b.onclick = async () => {
-      $$('#kelasChips .chip').forEach(x => x.setAttribute('aria-pressed', 'false'));
-      b.setAttribute('aria-pressed', 'true');
-      st.kelas = b.dataset.k; st.siswa = null;
-      $('#stepNama').hidden = false; $('#stepPw').hidden = true;
-      $('#namaBox').innerHTML = loading('Memuat daftar nama...');
-      try {
-        st.daftar = await api('daftarSiswa', { kelas: st.kelas });
-        if (st.kelas !== b.dataset.k) return;
-        renderNama();
-      } catch (e) { $('#namaBox').innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+    const updState = () => {
+      pw.disabled = !st.siswa; $('#togglePw').disabled = !st.siswa;
+      btn.disabled = !st.siswa || !pw.value.trim();
       updLupa();
-    });
+    };
+    updState();
 
-    function renderNama() {
-      if (st.siswa) {
-        $('#namaBox').innerHTML = `<div class="selected-name"><div><b>${esc(st.siswa.nama)}</b><div class="small muted">No. absen ${st.siswa.absen}</div></div>
-          <button type="button" class="link-btn small" id="gantiNama">Ganti</button></div>`;
-        $('#gantiNama').onclick = () => { st.siswa = null; $('#stepPw').hidden = true; renderNama(); updLupa(); };
-        return;
+    selKelas.onchange = async () => {
+      const kelas = selKelas.value;
+      st.kelas = kelas; st.siswa = null;
+      $('#loginErr').hidden = true;
+      selNama.disabled = true;
+      selNama.innerHTML = `<option value="" selected disabled>Memuat daftar nama...</option>`;
+      $('#namaHint').textContent = '';
+      updState();
+      try {
+        const daftar = daftarCache[kelas] || await api('daftarSiswa', { kelas });
+        daftarCache[kelas] = daftar;
+        if (st.kelas !== kelas) return;
+        st.daftar = daftar;
+        selNama.innerHTML = `<option value="" selected disabled>Pilih namamu</option>` +
+          daftar.map(s => `<option value="${s.absen}">${s.absen}. ${esc(s.nama)}</option>`).join('');
+        selNama.disabled = false;
+        $('#namaHint').textContent = `${daftar.length} siswa di kelas ${kelas}. Angka di depan nama adalah nomor absen.`;
+        selNama.focus();
+      } catch (e) {
+        selNama.innerHTML = `<option value="" selected disabled>Gagal memuat</option>`;
+        $('#loginErr').textContent = e.message; $('#loginErr').hidden = false;
       }
-      $('#namaBox').innerHTML = `<div class="namelist">${st.daftar.map(s =>
-        `<button type="button" class="nameitem" data-a="${s.absen}"><span class="no">${s.absen}</span><span>${esc(s.nama)}</span></button>`).join('')}</div>`;
-      $$('#namaBox .nameitem').forEach(b => b.onclick = () => {
-        st.siswa = st.daftar.find(s => String(s.absen) === b.dataset.a);
-        renderNama(); updLupa();
-        $('#stepPw').hidden = false; $('#loginErr').hidden = true;
-        $('#pw').value = ''; $('#pw').focus();
-      });
-    }
+    };
+    selNama.onchange = () => {
+      st.siswa = st.daftar.find(s => String(s.absen) === selNama.value) || null;
+      pw.value = ''; $('#loginErr').hidden = true;
+      updState();
+      if (st.siswa) pw.focus();
+    };
+    pw.oninput = updState;
+    $('#togglePw').onclick = (e) => {
+      const show = pw.type === 'password';
+      pw.type = show ? 'text' : 'password';
+      e.currentTarget.setAttribute('aria-pressed', String(show));
+      e.currentTarget.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
+      e.currentTarget.innerHTML = show ? ICON.eyeOff : ICON.eye;
+    };
 
-    $('#stepPw').onsubmit = async (ev) => {
+    $('#fLogin').onsubmit = async (ev) => {
       ev.preventDefault();
-      const btn = $('#btnMasuk');
+      if (!st.siswa || !pw.value.trim()) return;
       setBusy(btn, true, 'Memeriksa...');
       $('#loginErr').hidden = true;
       try {
@@ -172,24 +207,46 @@
     }
     if (S.info) $('#appName').textContent = S.info.nama;
     const sapa = (S.sesi.siswa && S.sesi.siswa.panggilan) || d.siswa.nama.split(' ')[0];
-    const remidi = d.asesmen.filter(a => ['REMIDI', 'DITOLAK', 'DRAF'].includes(a.status));
-    const ringkas = !d.asesmen.length
-      ? `<div class="notice">Belum ada nilai asesmen yang diumumkan.</div>`
-      : remidi.length
-        ? `<div class="notice warn">Kamu punya <b>${remidi.length}</b> asesmen yang perlu dikerjakan. Batas tuntas (KKTP): <b>${d.kktp}</b>.</div>`
-        : `<div class="notice ok">Tidak ada remidi yang perlu kamu kerjakan sekarang.</div>`;
+    const PERLU = ['REMIDI', 'DITOLAK', 'DRAF'];
+    const perlu = d.asesmen.filter(a => PERLU.includes(a.status));
+    const lain = d.asesmen.filter(a => !PERLU.includes(a.status));
+    const ringkas = !d.asesmen.length ? 'Belum ada nilai asesmen yang diumumkan.'
+      : perlu.length ? `${perlu.length} asesmen perlu kamu kerjakan. Batas tuntas (KKTP) ${d.kktp}.`
+      : 'Tidak ada remidi yang perlu kamu kerjakan sekarang.';
+
+    const item = (a) => {
+      const s = STATUS[a.status] || STATUS.DITUTUP;
+      const meta = [`Nilai awal <b class="num">${fmt(a.nilaiAsli)}</b>`];
+      if (a.percobaan) meta.push(`${a.percobaan}× percobaan`);
+      if (a.tutup && ['REMIDI', 'DITUTUP'].includes(a.status)) meta.push(`Tutup ${tglIndo(a.tutup)}`);
+      let act = '';
+      if (a.status === 'REMIDI') act = `<button class="btn btn-accent" data-go="kerjakan" data-id="${a.id}">${a.percobaan ? 'Coba lagi' : 'Kerjakan'}${ICON.arrow}</button>`;
+      if (a.status === 'DITOLAK') act = `<button class="btn btn-primary" data-go="ulang" data-id="${a.id}">Unggah ulang foto</button>`;
+      if (a.status === 'DRAF') act = `<button class="btn btn-primary" data-go="lanjut" data-id="${a.id}">Lanjutkan kirim foto</button>`;
+      let note = '';
+      if (a.status === 'DITOLAK' && a.catatan) note = `<p class="row-note is-err">Catatan guru: ${esc(a.catatan)}</p>`;
+      if (a.status === 'MENUNGGU') note = `<p class="row-note">Nilaimu sudah di atas KKTP. Guru sedang memeriksa foto pekerjaanmu.</p>`;
+      if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Hubungi guru jika perlu dibuka kembali.</p>`;
+      return `<li class="ases ${s.cls}">
+          <div class="ases-main">
+            <div class="ases-top"><h3 class="ases-title">${esc(a.nama)}</h3><span class="status ${s.badge}">${s.label}</span></div>
+            <p class="ases-meta">${meta.join('<span aria-hidden="true"> · </span>')}</p>${note}
+          </div>
+          ${act ? `<div class="ases-act">${act}</div>` : ''}
+        </li>`;
+    };
 
     view.innerHTML = `
-      <div class="hero">
-        <div class="small muted">${esc(d.siswa.kelas)} · No. ${d.siswa.absen} · ${esc(d.semester)}</div>
+      <header class="page-head">
+        <p class="eyebrow">${esc(d.siswa.kelas)} · No. ${d.siswa.absen} · ${esc(d.semester)}</p>
         <h1>Halo, ${esc(sapa)}</h1>
-        <div class="small muted">${esc(d.siswa.nama)}</div>
-      </div>
-      ${ringkas}
-      <div class="mt" id="listAses"></div>
-      <details class="card soft mt-l">
-        <summary style="cursor:pointer;font-weight:700">Cara mengerjakan remidi</summary>
-        <ol class="small muted" style="margin:10px 0 0;padding-left:20px">
+        <p class="lead">${ringkas}</p>
+      </header>
+      ${perlu.length ? `<h2 class="section-title">Perlu dikerjakan</h2><ul class="ases-list" id="listPerlu">${perlu.map(item).join('')}</ul>` : ''}
+      ${lain.length ? `<h2 class="section-title">${perlu.length ? 'Asesmen lainnya' : 'Asesmen'}</h2><ul class="ases-list">${lain.map(item).join('')}</ul>` : ''}
+      <details class="howto">
+        <summary>Cara mengerjakan remidi</summary>
+        <ol class="steps">
           <li>Tekan <b>Kerjakan</b> pada asesmen yang remidi.</li>
           <li>Kerjakan setiap soal di <b>buku tulis</b> dengan cara lengkap dan rapi. Tulis nama, kelas, dan nama asesmen di bagian atas.</li>
           <li>Pilih jawaban yang sesuai hasil hitunganmu di aplikasi.</li>
@@ -197,30 +254,7 @@
           <li>Jika nilaimu sudah di atas KKTP, guru akan memeriksa fotomu. Jika belum, kamu boleh mencoba lagi.</li>
         </ol>
       </details>`;
-
-    const list = $('#listAses');
-    list.innerHTML = d.asesmen.map(a => {
-      const s = STATUS[a.status] || STATUS.DITUTUP;
-      let meta = `Nilai awal ${fmt(a.nilaiAsli)}`;
-      if (a.percobaan) meta += ` · ${a.percobaan}x percobaan`;
-      if (a.tutup && ['REMIDI', 'DITUTUP'].includes(a.status)) meta += ` · tutup ${tglIndo(a.tutup)}`;
-      let act = '';
-      if (a.status === 'REMIDI') act = `<button class="btn btn-accent" data-go="kerjakan" data-id="${a.id}">${a.percobaan ? 'Coba lagi' : 'Kerjakan'}</button>`;
-      if (a.status === 'DITOLAK') act = `<button class="btn btn-primary" data-go="ulang" data-id="${a.id}">Unggah ulang foto</button>`;
-      if (a.status === 'DRAF') act = `<button class="btn btn-primary" data-go="lanjut" data-id="${a.id}">Lanjutkan kirim foto</button>`;
-      let extra = '';
-      if (a.status === 'DITOLAK' && a.catatan) extra = `<div class="notice err small mt" style="padding:8px 10px">Catatan guru: ${esc(a.catatan)}</div>`;
-      if (a.status === 'MENUNGGU') extra = `<div class="small muted" style="margin-top:4px">Nilaimu sudah di atas KKTP. Guru sedang memeriksa foto pekerjaanmu.</div>`;
-      if (a.status === 'DITUTUP') extra = `<div class="small muted" style="margin-top:4px">Waktu remidi sudah ditutup. Hubungi guru jika perlu dibuka kembali.</div>`;
-      return `<div class="ases ${s.cls}">
-          <div class="icon">${esc(a.nama.slice(0, 2).toUpperCase())}</div>
-          <div class="grow">
-            <div class="row between"><span class="title">${esc(a.nama)}</span><span class="badge ${s.badge}">${s.label}</span></div>
-            <div class="meta">${meta}</div>${extra}
-          </div>
-          ${act ? `<div class="act">${act}</div>` : ''}
-        </div>`;
-    }).join('');
+    const list = view;
 
     $$('[data-go]', list).forEach(b => b.onclick = () => {
       const a = d.asesmen.find(x => x.id === b.dataset.id);
@@ -253,35 +287,37 @@
     const total = d.soal.length;
 
     view.innerHTML = `
-      <button class="link-btn small" id="back">← Kembali ke beranda</button>
-      <h1 class="mt">Remidi ${esc(d.asesmen.nama)}</h1>
-      <div class="small muted">Percobaan ke-${d.percobaanKe} · ${total} soal${d.asesmen.tutup ? ' · tutup ' + tglIndo(d.asesmen.tutup) : ''}</div>
-      <div class="notice warn mt">
-        <b>Kerjakan dulu di buku tulis.</b> Tulis cara lengkapnya dengan rapi, lalu pilih jawabanmu di sini.
-        Setelah semua soal dijawab, kamu akan diminta memfoto pekerjaan di buku.
+      <button class="back-link" id="back">${ICON.back}Beranda</button>
+      <header class="page-head">
+        <p class="eyebrow">Percobaan ke-${d.percobaanKe} · ${total} soal${d.asesmen.tutup ? ' · tutup ' + tglIndo(d.asesmen.tutup) : ''}</p>
+        <h1>Remidi ${esc(d.asesmen.nama)}</h1>
+      </header>
+      <div class="callout">
+        <p><b>Kerjakan dulu di buku tulis.</b> Tulis cara lengkapnya dengan rapi, lalu pilih jawabanmu di sini.
+        Setelah semua soal dijawab, kamu akan diminta memfoto pekerjaan di buku.</p>
       </div>
-      <div class="stickybar mt">
-        <div class="row between small"><span><b id="cnt">0</b> dari ${total} terjawab</span><span class="muted">Jawaban tersimpan otomatis</span></div>
-        <div class="progress" style="margin-top:6px"><div id="bar"></div></div>
+      <div class="stickybar">
+        <div class="row between small"><span><b id="cnt" class="num">0</b> dari ${total} terjawab</span><span class="muted">Tersimpan otomatis</span></div>
+        <div class="progress" role="progressbar" aria-label="Soal terjawab" aria-valuemin="0" aria-valuemax="${total}"><div id="bar"></div></div>
       </div>
-      <div id="qs" class="mt"></div>
-      <button class="btn btn-primary btn-block mt-l" id="lanjut">Lanjut ke unggah foto</button>`;
+      <ol id="qs" class="q-list"></ol>
+      <button class="btn btn-primary btn-block btn-lg" id="lanjut">Lanjut ke unggah foto${ICON.arrow}</button>`;
 
     $('#back').onclick = () => history.back();
 
     const qs = $('#qs');
     qs.innerHTML = d.soal.map((s, i) => `
-      <div class="q" id="q${s.no}">
-        <div class="q-no">Soal ${i + 1}</div>
+      <li class="q" id="q${s.no}">
+        <p class="q-no">Soal ${i + 1}</p>
         <div class="q-text">${esc(s.soal)}</div>
-        ${s.gambarData ? `<img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}" data-zoom>` : ''}
-        <div class="opts">
+        ${s.gambarData ? `<button type="button" class="q-img-btn" data-zoom aria-label="Perbesar gambar soal ${i + 1}"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}"></button>` : ''}
+        <div class="opts" role="group" aria-label="Pilihan jawaban soal ${i + 1}">
           ${['A', 'B', 'C', 'D'].map(k => `
             <button type="button" class="opt" data-no="${s.no}" data-k="${k}" aria-pressed="${jw[s.no] === k}">
               <span class="key">${k}</span><span class="val">${esc(s.opsi[k])}</span>
             </button>`).join('')}
         </div>
-      </div>`).join('');
+      </li>`).join('');
     math(qs);
 
     const upd = () => {
@@ -298,7 +334,7 @@
       $$(`.opt[data-no="${no}"]`, qs).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       upd();
     });
-    $$('[data-zoom]', qs).forEach(img => img.onclick = () => viewer(img.src, 'Gambar soal'));
+    $$('[data-zoom]', qs).forEach(b => b.onclick = () => viewer($('img', b).src, 'Gambar soal'));
 
     $('#lanjut').onclick = async () => {
       const kosong = d.soal.map((s, i) => jw[s.no] ? null : i + 1).filter(Boolean);
@@ -328,29 +364,32 @@
 
     const judul = ctx.mode === 'ulang' ? 'Unggah ulang foto' : ctx.mode === 'lanjut' ? 'Lanjutkan kirim foto' : 'Unggah foto pekerjaan';
     view.innerHTML = `
-      <button class="link-btn small" id="back">← Kembali</button>
-      <h1 class="mt">${judul}</h1>
-      <div class="small muted">${esc(ctx.ases.nama)}</div>
-      ${ctx.mode === 'ulang' && ctx.ases.catatan ? `<div class="notice err mt">Catatan guru: ${esc(ctx.ases.catatan)}</div>` : ''}
-      ${ctx.mode === 'lanjut' && urutMulai ? `<div class="notice mt">${urutMulai} foto sudah terkirim sebelumnya. Tambahkan foto yang belum, lalu tekan Kirim.</div>` : ''}
-      <div class="notice mt">
-        <b>Sebelum memfoto:</b>
+      <button class="back-link" id="back">${ICON.back}Kembali</button>
+      <header class="page-head">
+        <p class="eyebrow">${esc(ctx.ases.nama)}</p>
+        <h1>${judul}</h1>
+      </header>
+      ${ctx.mode === 'ulang' && ctx.ases.catatan ? `<div class="callout is-err"><p><b>Catatan guru:</b> ${esc(ctx.ases.catatan)}</p></div>` : ''}
+      ${ctx.mode === 'lanjut' && urutMulai ? `<div class="callout is-info"><p>${urutMulai} foto sudah terkirim sebelumnya. Tambahkan foto yang belum, lalu tekan Kirim.</p></div>` : ''}
+      <div class="callout is-info">
+        <p><b>Sebelum memfoto</b></p>
         <ul>
-          <li>Foto di tempat yang terang, tidak ada bayangan menutupi tulisan.</li>
+          <li>Foto di tempat yang terang, tanpa bayangan menutupi tulisan.</li>
           <li>Satu halaman buku per foto, tegak lurus, tidak miring atau terpotong.</li>
           <li>Ketuk gambar kecil untuk memeriksa. Jika buram, hapus (×) lalu foto ulang.</li>
         </ul>
       </div>
-      <label class="drop mt" for="fileIn">
-        <strong>+ Pilih atau ambil foto</strong>
-        <span class="small muted">Bisa pilih beberapa foto sekaligus</span>
+      <label class="drop" for="fileIn">
+        ${ICON.camera}
+        <span class="drop-title">Pilih atau ambil foto</span>
+        <span class="drop-sub">Bisa pilih beberapa foto sekaligus</span>
       </label>
-      <input id="fileIn" type="file" accept="image/*" multiple hidden>
-      <div class="files" id="files"></div>
-      <label class="check mt"><input type="checkbox" id="yakin"><span class="small">Saya sudah memeriksa setiap foto. Tulisan saya <b>jelas dan bisa dibaca</b>.</span></label>
-      <div id="sendErr" class="notice err mt" hidden></div>
-      <button class="btn btn-accent btn-block mt" id="kirim" disabled>Kirim</button>
-      <p class="tiny" style="text-align:center;margin-top:8px">Foto dikirim dalam ukuran asli. Pastikan koneksi internet stabil.</p>`;
+      <input id="fileIn" type="file" accept="image/*" multiple class="sr-only">
+      <ul class="files" id="files"></ul>
+      <label class="check"><input type="checkbox" id="yakin"><span>Saya sudah memeriksa setiap foto. Tulisan saya <b>jelas dan bisa dibaca</b>.</span></label>
+      <p id="sendErr" class="field-error" role="alert" hidden></p>
+      <button class="btn btn-accent btn-block btn-lg" id="kirim" disabled>Kirim</button>
+      <p class="hint center">Foto dikirim dalam ukuran asli. Pastikan koneksi internet stabil.</p>`;
 
     $('#back').onclick = async () => {
       if (mengirim) return;
@@ -366,19 +405,19 @@
     const render = () => {
       const box = $('#files');
       box.innerHTML = files.map((f, i) => `
-        <div class="file ${f.status === 'ok' ? 'done' : f.status === 'naik' ? 'uploading' : ''}">
-          <img src="${f.url}" alt="Foto ${i + 1}" data-i="${i}">
+        <li class="file ${f.status === 'ok' ? 'done' : f.status === 'naik' ? 'uploading' : f.status === 'gagal' ? 'failed' : ''}">
+          <button type="button" class="thumb" data-i="${i}" aria-label="Periksa foto ${i + 1}"><img src="${f.url}" alt=""></button>
           <div class="info">
-            <div class="fname">${esc(f.file.name)}</div>
-            <div class="small muted">${ukuran(f.file.size)} · ${
-              f.status === 'ok' ? '<span style="color:var(--hijau);font-weight:600">Terkirim</span>'
-              : f.status === 'naik' ? '<span style="color:var(--biru);font-weight:600">Mengirim...</span>'
-              : f.status === 'gagal' ? '<span style="color:var(--merah);font-weight:600">Gagal, akan dicoba lagi</span>'
-              : 'Ketuk gambar untuk memeriksa'}</div>
+            <p class="fname">Foto ${i + 1}<span class="fsize"> · ${ukuran(f.file.size)}</span></p>
+            <p class="fstate">${
+              f.status === 'ok' ? 'Terkirim'
+              : f.status === 'naik' ? 'Mengirim...'
+              : f.status === 'gagal' ? 'Gagal, akan dicoba lagi'
+              : 'Ketuk gambar untuk memeriksa'}</p>
           </div>
-          ${f.status === 'ok' || f.status === 'naik' ? '' : `<button class="x" type="button" title="Batalkan foto ini" aria-label="Batalkan foto ini" data-x="${i}">×</button>`}
-        </div>`).join('');
-      $$('img[data-i]', box).forEach(img => img.onclick = () => viewer(img.src, files[+img.dataset.i].file.name));
+          ${f.status === 'ok' || f.status === 'naik' ? '' : `<button class="x" type="button" aria-label="Batalkan foto ${i + 1}" data-x="${i}">${svg('<path d="M18 6L6 18"/><path d="M6 6l12 12"/>')}</button>`}
+        </li>`).join('');
+      $$('[data-i]', box).forEach(b => b.onclick = () => viewer(files[+b.dataset.i].url, `Foto ${+b.dataset.i + 1}`));
       $$('[data-x]', box).forEach(b => b.onclick = () => {
         const i = +b.dataset.x;
         URL.revokeObjectURL(files[i].url);
@@ -446,7 +485,7 @@
         setBusy(btn, false);
         btn.textContent = 'Coba kirim lagi';
         if (sesiHabis(e)) return;
-        $('#sendErr').innerHTML = esc(e.message) + '<br><span class="small">Foto yang sudah terkirim tidak perlu dikirim ulang. Tekan <b>Coba kirim lagi</b>.</span>';
+        $('#sendErr').innerHTML = esc(e.message) + ' Foto yang sudah terkirim tidak perlu dikirim ulang. Tekan <b>Coba kirim lagi</b>.';
         $('#sendErr').hidden = false;
         render();
       }
@@ -459,21 +498,22 @@
   function showHasil(a, h) {
     window.scrollTo(0, 0);
     view.innerHTML = h.lulus ? `
-      <div class="card result ok">
-        <div class="big-icon">✓</div>
-        <h1>Selamat, kamu lulus!</h1>
-        <p class="muted">Nilai remidi <b>${esc(a.nama)}</b> kamu sudah di atas KKTP.<br>
-        Guru akan memeriksa foto pekerjaanmu. Statusnya bisa dilihat di beranda.</p>
-        <button class="btn btn-primary mt" id="home">Kembali ke beranda</button>
-      </div>` : `
-      <div class="card result no">
-        <div class="big-icon">!</div>
+      <section class="result ok" aria-live="polite">
+        <div class="result-icon">${ICON.check}</div>
+        <p class="eyebrow">${esc(a.nama)}</p>
+        <h1>Kamu lulus remidi</h1>
+        <p class="lead">Nilaimu sudah di atas KKTP. Guru akan memeriksa foto pekerjaanmu. Statusnya bisa dilihat di beranda.</p>
+        <button class="btn btn-primary btn-lg" id="home">Kembali ke beranda</button>
+      </section>` : `
+      <section class="result no" aria-live="polite">
+        <div class="result-icon">${ICON.retry}</div>
+        <p class="eyebrow">${esc(a.nama)} · percobaan ke-${h.percobaan}</p>
         <h1>Belum tuntas</h1>
-        <p class="muted">Nilai remidi <b>${esc(a.nama)}</b> kamu belum mencapai KKTP (percobaan ke-${h.percobaan}).<br>
-        Pelajari lagi materinya, periksa hitunganmu di buku, lalu coba lagi.</p>
-        <button class="btn btn-accent mt" id="home">Kembali ke beranda</button>
-      </div>`;
+        <p class="lead">Nilaimu belum mencapai KKTP. Pelajari lagi materinya, periksa hitunganmu di buku, lalu coba lagi.</p>
+        <button class="btn btn-accent btn-lg" id="home">Kembali ke beranda</button>
+      </section>`;
     $('#home').onclick = showBeranda;
+    $('#home').focus();
   }
 
   // ------------------------------------------------------------
