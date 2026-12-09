@@ -196,6 +196,7 @@ textarea.input { resize: vertical; min-height: 96px; line-height: 1.5; }
 .ases-meta b { color: var(--text); }
 .row-note { font-size: 14px; color: var(--text-3); margin-top: 6px; }
 .row-note.is-err { color: var(--danger); font-weight: 600; }
+.row-note.is-ok { color: var(--success); font-weight: 600; }
 .ases-act { flex: none; }
 @media (max-width: 560px) {
   .ases { flex-direction: column; align-items: stretch; gap: 12px; }

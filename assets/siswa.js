@@ -183,8 +183,8 @@
   // BERANDA
   // ------------------------------------------------------------
   const STATUS = {
-    TUNTAS: { cls: 'is-ok', badge: 'b-ok', label: 'Tuntas' },
-    TUNTAS_REMIDI: { cls: 'is-ok', badge: 'b-ok', label: 'Tuntas (remidi)' },
+    TUNTAS: { cls: 'is-ok', badge: 'b-ok', label: 'Lulus' },
+    TUNTAS_REMIDI: { cls: 'is-ok', badge: 'b-ok', label: 'Lulus' },
     REMIDI: { cls: 'is-remidi', badge: 'b-remidi', label: 'Remidi' },
     MENUNGGU: { cls: 'is-tunggu', badge: 'b-tunggu', label: 'Menunggu verifikasi' },
     DITOLAK: { cls: 'is-tolak', badge: 'b-tolak', label: 'Foto perlu diunggah ulang' },
@@ -216,7 +216,7 @@
 
     const item = (a) => {
       const s = STATUS[a.status] || STATUS.DITUTUP;
-      const meta = [`Nilai awal <b class="num">${fmt(a.nilaiAsli)}</b>`];
+      const meta = [];
       if (a.percobaan) meta.push(`${a.percobaan}× percobaan`);
       if (a.tutup && ['REMIDI', 'DITUTUP'].includes(a.status)) meta.push(`Tutup ${tglIndo(a.tutup)}`);
       let act = '';
@@ -225,12 +225,13 @@
       if (a.status === 'DRAF') act = `<button class="btn btn-primary" data-go="lanjut" data-id="${a.id}">Lanjutkan kirim foto</button>`;
       let note = '';
       if (a.status === 'DITOLAK' && a.catatan) note = `<p class="row-note is-err">Catatan guru: ${esc(a.catatan)}</p>`;
-      if (a.status === 'MENUNGGU') note = `<p class="row-note">Nilaimu sudah di atas KKTP. Guru sedang memeriksa foto pekerjaanmu.</p>`;
+      if (a.status === 'TUNTAS' || a.status === 'TUNTAS_REMIDI') note = `<p class="row-note is-ok">Kamu tuntas (Lulus). Nilai akan dibagikan saat pembagian rapor.</p>`;
+      if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang memeriksa foto pekerjaanmu.</p>`;
       if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Hubungi guru jika perlu dibuka kembali.</p>`;
       return `<li class="ases ${s.cls}">
           <div class="ases-main">
             <div class="ases-top"><h3 class="ases-title">${esc(a.nama)}</h3><span class="status ${s.badge}">${s.label}</span></div>
-            <p class="ases-meta">${meta.join('<span aria-hidden="true"> · </span>')}</p>${note}
+            ${meta.length ? `<p class="ases-meta">${meta.join('<span aria-hidden="true"> · </span>')}</p>` : ''}${note}
           </div>
           ${act ? `<div class="ases-act">${act}</div>` : ''}
         </li>`;

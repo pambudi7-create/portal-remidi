@@ -396,7 +396,8 @@ function apiBeranda(d, tok) {
     if (asli === null || asli === undefined) return; // nilai belum diisi → disembunyikan
     var st = statusSiswa_(a, me.k, me.a, asli, subs, K, buka, hariIni);
     var item = {
-      id: a.id, nama: a.nama, tutup: a.tutup, nilaiAsli: bulat_(asli), status: st.kode,
+      // Nilai asli sengaja TIDAK dikirim ke siswa (nilai dibagikan saat pembagian rapor).
+      id: a.id, nama: a.nama, tutup: a.tutup, status: st.kode,
       percobaan: st.percobaan
     };
     if (st.terakhir) {
