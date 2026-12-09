@@ -345,3 +345,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 15px; }
 .preview { margin-top: 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg-subtle); font-size: 15px; white-space: pre-wrap; min-height: 22px; }
 .pw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; letter-spacing: .05em; }
 code.kbd { background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 1px 6px; font-size: 14px; }
+
+/* tombol gembok ke halaman admin */
+.admin-lock { display: grid; place-items: center; width: 36px; height: 36px; margin-left: -6px; border-radius: var(--r-sm); color: var(--text-3); opacity: .45; transition: opacity var(--t), color var(--t); }
+.admin-lock svg { width: 16px; height: 16px; }
+.admin-lock:hover, .admin-lock:focus-visible { opacity: 1; color: var(--primary); }
