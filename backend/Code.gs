@@ -396,10 +396,11 @@ function apiBeranda(d, tok) {
     if (asli === null || asli === undefined) return; // nilai belum diisi → disembunyikan
     var st = statusSiswa_(a, me.k, me.a, asli, subs, K, buka, hariIni);
     var item = {
-      // Nilai asli sengaja TIDAK dikirim ke siswa (nilai dibagikan saat pembagian rapor).
       id: a.id, nama: a.nama, tutup: a.tutup, status: st.kode,
       percobaan: st.percobaan
     };
+    // Nilai asli hanya dikirim untuk siswa yang masih remidi; siswa tuntas/lulus tidak melihat nilainya.
+    if (asli < K && st.kode !== 'TUNTAS_REMIDI') item.nilaiAsli = bulat_(asli);
     if (st.terakhir) {
       item.idTerakhir = st.terakhir.id;
       item.catatan = st.terakhir.status === 'DITOLAK' ? st.terakhir.catatan : '';

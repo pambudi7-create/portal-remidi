@@ -217,6 +217,7 @@
     const item = (a) => {
       const s = STATUS[a.status] || STATUS.DITUTUP;
       const meta = [];
+      if (a.nilaiAsli !== undefined && a.nilaiAsli !== null) meta.push(`Nilai awal <b class="num">${fmt(a.nilaiAsli)}</b>`);
       if (a.percobaan) meta.push(`${a.percobaan}× percobaan`);
       if (a.tutup && ['REMIDI', 'DITUTUP'].includes(a.status)) meta.push(`Tutup ${tglIndo(a.tutup)}`);
       let act = '';
