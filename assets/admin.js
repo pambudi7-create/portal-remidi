@@ -46,10 +46,11 @@
   const simpanQ = () => store.set(KEY_Q, Q.isi);
 
   function statusQ(mode) {
-    const el = $('#qStat');
+    const el = $('#qStat'), btn = $('#qKirim');
     if (!el) return;
-    if (!A.token) { el.hidden = true; return; }
+    if (!A.token) { el.hidden = true; if (btn) btn.hidden = true; return; }
     const n = jumlahQ();
+    if (btn) { btn.hidden = !n || mode === 'kirim'; btn.disabled = Q.jalan; }
     el.hidden = false;
     el.className = 'q-stat ' + (mode === 'kirim' ? 'is-kirim' : mode === 'gagal' && n ? 'is-gagal' : n ? 'is-antre' : 'is-ok');
     el.textContent = mode === 'kirim' ? 'Mengirim...'
@@ -116,6 +117,13 @@
     else if (jumlahQ()) kirimQ();
   });
   window.addEventListener('pagehide', kirimBeacon);
+  // Kirim manual tanpa menunggu jeda otomatis
+  $('#qKirim').onclick = () => {
+    if (Q.jalan) { toast('Sedang mengirim, tunggu sebentar.'); return; }
+    Q.gagal = 0;
+    clearTimeout(Q.timer); Q.timer = null;
+    kirimQ();
+  };
   window.addEventListener('online', () => { if (jumlahQ()) { Q.gagal = 0; kirimQ(); } });
 
   $('#btnLogout').onclick = async () => {
