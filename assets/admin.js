@@ -36,7 +36,96 @@
     return false;
   }
 
-  $('#btnLogout').onclick = () => { store.del(KEY); A.token = ''; showLogin(); };
+  // ------------------------------------------------------------
+  // ANTREAN VERIFIKASI: keputusan disimpan di perangkat dulu, lalu dikirim berkala dalam satu permintaan
+  // ------------------------------------------------------------
+  const KEY_Q = 'remidi_admin_antrean';
+  const Q = { isi: store.get(KEY_Q) || {}, jalan: false, gagal: 0, timer: null };
+  const jedaKirim = () => Math.min(60, Math.max(3, +store.get('remidi_admin_jeda', 8) || 8)) * 1000;
+  const jumlahQ = () => Object.keys(Q.isi).length;
+  const simpanQ = () => store.set(KEY_Q, Q.isi);
+
+  function statusQ(mode) {
+    const el = $('#qStat');
+    if (!el) return;
+    if (!A.token) { el.hidden = true; return; }
+    const n = jumlahQ();
+    el.hidden = false;
+    el.className = 'q-stat ' + (mode === 'kirim' ? 'is-kirim' : mode === 'gagal' && n ? 'is-gagal' : n ? 'is-antre' : 'is-ok');
+    el.textContent = mode === 'kirim' ? 'Mengirim...'
+      : mode === 'gagal' && n ? `Gagal, dicoba lagi (${n} belum terkirim)`
+      : n ? `${n} belum terkirim` : 'Semua tersimpan ✓';
+  }
+  function jadwalQ(ms) {
+    clearTimeout(Q.timer); Q.timer = null;
+    if (jumlahQ()) Q.timer = setTimeout(kirimQ, ms === undefined ? jedaKirim() : ms);
+  }
+  /** Catat keputusan. Keputusan terbaru untuk pengumpulan yang sama menimpa yang lama. */
+  function antreVerif(id, setuju, catatan) {
+    Q.isi[id] = { id, setuju, catatan, t: Date.now() };
+    simpanQ(); statusQ();
+    if (!Q.timer && !Q.jalan) jadwalQ();
+  }
+  const muatanQ = items => items.map(({ id, setuju, catatan }) => ({ id, setuju, catatan }));
+  async function kirimQ() {
+    Q.timer = null;
+    if (Q.jalan || !A.token) return;               // cegah dua kiriman bersamaan
+    const items = Object.values(Q.isi);
+    if (!items.length) { statusQ(); return; }
+    Q.jalan = true; statusQ('kirim');
+    let r;
+    try {
+      r = await api('adminVerifikasiBatch', { items: muatanQ(items) }, A.token);
+    } catch (e) {
+      Q.jalan = false;
+      if (String(e.message).indexOf('SESI_HABIS') >= 0) { gagal(e); return; } // antrean tetap, dikirim setelah masuk lagi
+      Q.gagal++; statusQ('gagal');
+      jadwalQ(Math.min(60000, jedaKirim() * Math.pow(2, Q.gagal)));
+      return;
+    }
+    // hapus dari antrean hanya yang terkirim dan belum diubah lagi selama pengiriman
+    items.forEach(it => { const kini = Q.isi[it.id]; if (kini && kini.t === it.t) delete Q.isi[it.id]; });
+    simpanQ(); Q.gagal = 0; Q.jalan = false;
+    if (r.gagal && r.gagal.length) toast(`${r.gagal.length} verifikasi tidak bisa disimpan: ${r.gagal[0].pesan}`, true);
+    statusQ();
+    if (jumlahQ()) jadwalQ(); else segarkanDiam();
+  }
+  /** Muat ulang data di belakang layar tanpa mengganggu jendela/editor yang sedang terbuka. */
+  function segarkanDiam() {
+    if ($('.modal') || !['verif', 'rekap'].includes(A.tab)) { A.basi = true; return; }
+    A.basi = false; muat(true);
+  }
+  /** Terapkan antrean ke data dari server, agar tampilan tidak kembali ke status lama. */
+  function terapkanQ() {
+    Object.values(Q.isi).forEach(it => {
+      const p = (A.data.pengumpulan || []).find(x => x.id === it.id);
+      if (p) { p.status = it.setuju ? 'DISETUJUI' : 'DITOLAK'; p.catatan = it.catatan; }
+    });
+  }
+  function kirimBeacon() {
+    const items = Object.values(Q.isi);
+    if (!items.length || !A.token || !navigator.sendBeacon || !/^https?:\/\//.test(window.GAS_URL || '')) return;
+    try {
+      const body = JSON.stringify({ action: 'adminVerifikasiBatch', data: { items: muatanQ(items) }, token: A.token });
+      navigator.sendBeacon(window.GAS_URL, new Blob([body], { type: 'text/plain;charset=utf-8' }));
+    } catch (e) { }
+    // antrean tidak dihapus: dikirim ulang saat aplikasi dibuka lagi (aman, tidak dobel)
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') kirimBeacon();
+    else if (jumlahQ()) kirimQ();
+  });
+  window.addEventListener('pagehide', kirimBeacon);
+  window.addEventListener('online', () => { if (jumlahQ()) { Q.gagal = 0; kirimQ(); } });
+
+  $('#btnLogout').onclick = async () => {
+    if (jumlahQ()) {
+      const ok = await confirmBox({ title: 'Ada verifikasi belum terkirim', body: `${jumlahQ()} keputusan masih tersimpan di perangkat ini dan akan dikirim saat Bapak/Ibu masuk lagi di perangkat yang sama. Tetap keluar?`, ok: 'Keluar' });
+      if (!ok) return;
+    }
+    clearTimeout(Q.timer); Q.timer = null;
+    store.del(KEY); A.token = ''; statusQ(); showLogin();
+  };
   $('#btnRefresh').onclick = () => muat();
 
   // ------------------------------------------------------------
@@ -74,7 +163,10 @@
     if (!diam) view.innerHTML = loading('Memuat data...');
     try {
       A.data = await api('adminData', {}, A.token);
+      terapkanQ();
       render();
+      statusQ();
+      if (jumlahQ() && !Q.jalan) jadwalQ(500); // kirim sisa antrean saat aplikasi dibuka
     } catch (e) { if (!gagal(e)) view.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
   }
 
@@ -99,7 +191,7 @@
         ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}</button>`).join('')}
       </nav>
       <section id="tabBody"></section>`;
-    $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); render(); });
+    $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); if (A.basi && !jumlahQ()) segarkanDiam(); else render(); });
     $('#btnSiswa').onclick = dialogSiswa;
     ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
   }
@@ -264,7 +356,10 @@
         </div>
       </div></div>`;
     document.body.appendChild(m);
-    const tutup = () => m.remove();
+    const tutup = () => {
+      m.remove();
+      setTimeout(() => { if (A.basi && !jumlahQ() && !$('.modal')) segarkanDiam(); }, 0);
+    };
     $('[data-close]', m).onclick = tutup;
     m.addEventListener('click', e => { if (e.target === m) tutup(); });
     $$('[data-nav]', m).forEach(b => b.onclick = () => { tutup(); detail(urutan[idx + +b.dataset.nav], urutan); });
@@ -284,7 +379,7 @@
       try {
         const url = await fotoUrl(p.id, idFoto(u));
         if (!slot.isConnected) return;
-        slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}">`;
+        slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}" loading="lazy" decoding="async">`;
         $('img', slot).onclick = () => viewer(url, `${p.nama} · foto ${i + 1}`);
       } catch (e) {
         if (slot.isConnected) slot.innerHTML = `<div class="small muted" style="padding:16px">Gagal memuat. <a href="${esc(u)}" target="_blank" rel="noopener">Buka di Drive</a></div>`;
@@ -295,23 +390,23 @@
     });
 
     if (bisaVerif) {
-      const aksi = async (setuju, btn) => {
-        setBusy(btn, true, 'Menyimpan...');
-        try {
-          const r = await api('adminVerifikasi', { id: p.id, setuju, catatan: $('#cat', m).value }, A.token);
-          p.status = r.status; p.catatan = $('#cat', m).value;
-          toast(setuju ? 'Disetujui.' : 'Ditolak. Siswa diminta unggah ulang foto.');
-          tutup();
-          const next = urutan[idx + 1];
-          await muat(true);
-          if (next && A.f.vStatus === 'MENUNGGU') {
-            const sisa = A.data.pengumpulan.filter(x => x.status === 'MENUNGGU').map(x => x.id);
-            if (sisa.includes(next)) detail(next, urutan.filter(x => sisa.includes(x)));
-          }
-        } catch (e) { setBusy(btn, false); gagal(e); }
+      // Keputusan langsung tampil tersimpan; pengiriman ke server lewat antrean di belakang layar.
+      const aksi = (setuju) => {
+        const catatan = $('#cat', m).value;
+        if (!setuju && !catatan.trim()) { toast('Tulis alasan penolakan agar siswa tahu apa yang harus diperbaiki.', true); $('#cat', m).focus(); return; }
+        antreVerif(p.id, setuju, catatan);
+        p.status = setuju ? 'DISETUJUI' : 'DITOLAK'; p.catatan = catatan;
+        toast(setuju ? 'Disetujui.' : 'Ditolak. Siswa diminta unggah ulang foto.');
+        tutup();
+        render();
+        const next = urutan[idx + 1];
+        if (next && A.f.vStatus === 'MENUNGGU') {
+          const sisa = A.data.pengumpulan.filter(x => x.status === 'MENUNGGU').map(x => x.id);
+          if (sisa.includes(next)) detail(next, urutan.filter(x => sisa.includes(x)));
+        }
       };
-      $('#setuju', m).onclick = e => aksi(true, e.currentTarget);
-      $('#tolak', m).onclick = e => aksi(false, e.currentTarget);
+      $('#setuju', m).onclick = () => aksi(true);
+      $('#tolak', m).onclick = () => aksi(false);
     }
   }
 
@@ -557,7 +652,7 @@
         v.innerHTML = `
           <div class="q-no">Soal ${i + 1}</div>
           <div class="q-text">${s.soal.trim() ? esc(s.soal) : '<span class="muted">(soal masih kosong)</span>'}</div>
-          ${s.gambarData ? `<div class="q-img-btn"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}"></div>` : ''}
+          ${s.gambarData ? `<div class="q-img-btn"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}" loading="lazy" decoding="async"></div>` : ''}
           <div class="opts">${['A', 'B', 'C', 'D'].map(k => `
             <div class="opt ${s.kunci === k ? 'is-key' : ''}"><span class="key">${k}</span>
               <span class="val">${s.opsi[k].trim() ? esc(s.opsi[k]) : '<span class="muted">(kosong)</span>'}</span>
@@ -759,6 +854,13 @@
         </form>
       </div>
       <div class="card mt" style="max-width:640px">
+        <h2>Pengiriman verifikasi</h2>
+        <div class="field"><label class="lbl" for="jeda">Kirim otomatis setiap (detik)</label>
+          <input class="input" id="jeda" type="number" min="3" max="60" value="${Math.round(jedaKirim() / 1000)}" style="max-width:140px">
+          <div class="tiny">Keputusan Setuju/Tolak disimpan di perangkat ini dulu, lalu dikirim bersamaan setiap beberapa detik. Pengaturan ini berlaku untuk perangkat ini saja.</div></div>
+        <button class="btn btn-ghost" id="bj" type="button">Simpan jeda</button>
+      </div>
+      <div class="card mt" style="max-width:640px">
         <h2>Ganti sandi admin</h2>
         <form id="fp">
           <div class="field"><label class="lbl">Sandi lama</label><input class="input" type="password" name="lama" required autocomplete="current-password"></div>
@@ -767,6 +869,11 @@
         </form>
       </div>
       <p class="small muted mt">Link untuk siswa: <a href="${esc(location.href.replace(/admin\.html.*$/, ''))}" target="_blank" rel="noopener">${esc(location.href.replace(/admin\.html.*$/, ''))}</a></p>`;
+    $('#bj').onclick = () => {
+      const v = Math.min(60, Math.max(3, parseInt($('#jeda').value, 10) || 8));
+      store.set('remidi_admin_jeda', v); $('#jeda').value = v;
+      toast(`Verifikasi dikirim otomatis setiap ${v} detik.`);
+    };
     $('#fs').onsubmit = async (e) => {
       e.preventDefault();
       const data = Object.fromEntries(new FormData(e.target).entries());

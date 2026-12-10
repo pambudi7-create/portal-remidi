@@ -446,3 +446,10 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .guru-bar-inner { max-width: 640px; margin: 0 auto; padding: 8px 16px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .guru-bar b { color: #fde68a; }
 .guru-bar button { background: transparent; border: 1px solid rgba(255,255,255,.5); color: #fff; border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 600; }
+
+/* status antrean verifikasi di bilah atas */
+.q-stat { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: var(--bg); box-shadow: var(--raise-sm); white-space: nowrap; }
+.q-stat.is-ok { color: #15803d; }
+.q-stat.is-antre { color: #b45309; }
+.q-stat.is-kirim { color: var(--primary); }
+.q-stat.is-gagal { color: #b91c1c; }

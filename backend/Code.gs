@@ -68,6 +68,7 @@ var ROUTES = {
   adminData: apiAdminData,
   adminFoto: apiAdminFoto,
   adminVerifikasi: apiAdminVerifikasi,
+  adminVerifikasiBatch: apiAdminVerifikasiBatch,
   adminSimpanTanggal: apiAdminSimpanTanggal,
   adminSoal: apiAdminSoal,
   adminSimpanSoal: apiAdminSimpanSoal,
@@ -658,6 +659,53 @@ function apiAdminVerifikasi(d, tok) {
   return { status: st };
 }
 
+/**
+ * Banyak keputusan verifikasi sekaligus (antrean dari halaman admin).
+ * items: [{ id, setuju, catatan }]. Baca blok kolom sekali, ubah di memori, tulis sekali.
+ * Aman dikirim ulang: status hanya ditimpa; keputusan yang sudah sama tidak mengubah apa pun.
+ */
+function apiAdminVerifikasiBatch(d, tok) {
+  admin_(tok);
+  var items = (d.items || []).filter(function (it) { return it && it.id; });
+  if (!items.length) return { ok: [], gagal: [] };
+  var hasil = lock_(function () {
+    var sh = sheet_(SH.kumpul);
+    var last = sh.getLastRow();
+    var ok = [], gagal = [], ubah = {};
+    if (last < 2) {
+      items.forEach(function (it) { gagal.push({ id: it.id, pesan: 'Data pengumpulan tidak ditemukan.' }); });
+      return { ok: ok, gagal: gagal, ada: false };
+    }
+    var n = last - 1, lebar = KOL.verif - KOL.status + 1; // kolom status, foto, folder, catatan, verif
+    var ids = sh.getRange(2, KOL.id, n, 1).getValues();
+    var blok = sh.getRange(2, KOL.status, n, lebar).getValues();
+    var peta = {};
+    ids.forEach(function (r, i) { peta[String(r[0])] = i; });
+    var cCat = KOL.catatan - KOL.status, cVer = KOL.verif - KOL.status, waktu = now_();
+    items.forEach(function (it) {
+      var i = peta[String(it.id)];
+      if (i === undefined) { gagal.push({ id: it.id, pesan: 'Data pengumpulan tidak ditemukan.' }); return; }
+      var st = String(blok[i][0]);
+      if (['MENUNGGU', 'DISETUJUI', 'DITOLAK'].indexOf(st) < 0) { gagal.push({ id: it.id, pesan: 'Belum bisa diverifikasi (status: ' + st + ').' }); return; }
+      var catatan = String(it.catatan || '');
+      if (!it.setuju && !catatan.trim()) { gagal.push({ id: it.id, pesan: 'Alasan penolakan kosong.' }); return; }
+      var baru = it.setuju ? 'DISETUJUI' : 'DITOLAK';
+      ok.push(it.id);
+      if (st === baru && String(blok[i][cCat]) === catatan) return; // sudah tersimpan sebelumnya
+      blok[i][0] = baru; blok[i][cCat] = catatan; blok[i][cVer] = waktu;
+      ubah[i] = true;
+    });
+    var baris = Object.keys(ubah).map(Number);
+    if (baris.length) {
+      var a = Math.min.apply(null, baris), b = Math.max.apply(null, baris);
+      sh.getRange(2 + a, KOL.status, b - a + 1, lebar).setValues(blok.slice(a, b + 1));
+    }
+    return { ok: ok, gagal: gagal, ada: baris.length > 0 };
+  });
+  if (hasil.ada) { try { tulisRekap_(); } catch (e) { } }
+  return { ok: hasil.ok, gagal: hasil.gagal };
+}
+
 function apiAdminSimpanTanggal(d, tok) {
   admin_(tok);
   var peta = d.tanggal || {};
@@ -732,6 +780,9 @@ function apiAdminImporNilai(d, tok) {
     if (col < 0) { col = h.length; sh.getRange(1, col + 1).setValue(ases.nama); }
     var idx = {};
     for (var i = 1; i < v.length; i++) if (v[i][0]) idx[norm_(v[i][0]) + '|' + parseInt(v[i][1], 10)] = i + 1;
+    // Semua perubahan dikumpulkan di memori, lalu ditulis sekaligus (bukan per sel).
+    var kolom = v.slice(1).map(function (r) { return [r[col] === undefined ? '' : r[col]]; });
+    var baru = [], diubah = [];
     var ok = 0, gagal = [];
     (d.baris || []).forEach(function (b) {
       var kelas = norm_(b.kelas), absen = parseInt(b.absen, 10), n = num_(b.nilai);
@@ -740,13 +791,20 @@ function apiAdminImporNilai(d, tok) {
       var row = idx[kelas + '|' + absen];
       if (!row) {
         var s = ssoAll.filter(function (x) { return x.kelasSSO === kelasSSO_(kelas) && x.absen === absen; })[0];
-        row = sh.getLastRow() + 1;
-        sh.getRange(row, 1, 1, 3).setValues([[kelas, absen, s ? s.nama : (b.nama || '')]]);
+        row = v.length + baru.length + 1;
+        baru.push([kelas, absen, s ? s.nama : (b.nama || '')]);
+        kolom.push(['']);
         idx[kelas + '|' + absen] = row;
       }
-      sh.getRange(row, col + 1).setValue(n);
+      kolom[row - 2][0] = n;
+      diubah.push(row - 2);
       ok++;
     });
+    if (baru.length) sh.getRange(v.length + 1, 1, baru.length, 3).setValues(baru);
+    if (diubah.length) {
+      var a = Math.min.apply(null, diubah), z = Math.max.apply(null, diubah);
+      sh.getRange(2 + a, col + 1, z - a + 1, 1).setValues(kolom.slice(a, z + 1));
+    }
     return { berhasil: ok, gagal: gagal.length };
   });
 }

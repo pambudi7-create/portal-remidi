@@ -364,7 +364,7 @@
       <li class="q" id="q${s.no}">
         <p class="q-no">Soal ${i + 1}</p>
         <div class="q-text">${esc(s.soal)}</div>
-        ${s.gambarData ? `<button type="button" class="q-img-btn" data-zoom aria-label="Perbesar gambar soal ${i + 1}"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}"></button>` : ''}
+        ${s.gambarData ? `<button type="button" class="q-img-btn" data-zoom aria-label="Perbesar gambar soal ${i + 1}"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}" loading="lazy" decoding="async"></button>` : ''}
         <div class="opts" role="group" aria-label="Pilihan jawaban soal ${i + 1}">
           ${['A', 'B', 'C', 'D'].map(k => `
             <button type="button" class="opt" data-no="${s.no}" data-k="${k}" aria-pressed="${jw[s.no] === k}">
@@ -461,7 +461,7 @@
       const box = $('#files');
       box.innerHTML = files.map((f, i) => `
         <li class="file ${f.status === 'ok' ? 'done' : f.status === 'naik' ? 'uploading' : f.status === 'gagal' ? 'failed' : ''}">
-          <button type="button" class="thumb" data-i="${i}" aria-label="Periksa foto ${i + 1}"><img src="${f.url}" alt=""></button>
+          <button type="button" class="thumb" data-i="${i}" aria-label="Periksa foto ${i + 1}"><img src="${f.url}" alt="" loading="lazy" decoding="async"></button>
           <div class="info">
             <p class="fname">Foto ${i + 1}<span class="fsize"> · ${ukuran(f.file.size)}</span></p>
             <p class="fstate">${

@@ -145,7 +145,7 @@
    * Foto HP 2–3 MB menjadi sekitar 250–400 KB, tulisan tetap terbaca.
    * Jika gagal (format tidak didukung) atau hasilnya tidak lebih kecil, file asli yang dipakai.
    */
-  async function kompresFoto(file, maks = 1600, mutu = 0.8) {
+  async function kompresFoto(file, maks = 1280, mutu = 0.7) {
     const asli = async () => ({ base64: await fileToBase64(file), mime: file.type || 'image/jpeg', size: file.size, kompres: false });
     if (!/^image\/(jpe?g|png|webp|heic|heif)$/i.test(file.type || '') && file.type) return asli();
     try {
