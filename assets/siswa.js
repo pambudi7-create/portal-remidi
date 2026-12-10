@@ -6,6 +6,8 @@
   const KEY_SESI = 'remidi_sesi';
   const svg = (p, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const ICON = {
+    help: svg('<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
+    chat: svg('<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 20l1.1-4.6A8.4 8.4 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z"/>'),
     eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
     eyeOff: svg('<path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M2 2l20 20"/>'),
     arrow: svg('<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>'),
@@ -105,7 +107,14 @@
           <p id="loginErr" class="field-error" role="alert" hidden></p>
           <button class="btn btn-primary btn-block btn-lg" id="btnMasuk" type="submit" disabled>Masuk</button>
         </form>
-        <p class="help-line">Lupa password? <a id="lupaPw" href="#" target="_blank" rel="noopener">Hubungi guru lewat WhatsApp</a></p>
+        <aside class="help-card" aria-labelledby="helpTitle">
+          <div class="help-ico" aria-hidden="true">${ICON.help}</div>
+          <div class="help-body">
+            <h2 class="help-title" id="helpTitle">Lupa password atau tidak bisa masuk?</h2>
+            <p class="help-text">Tanya Pak Puguh. Pilih kelas dan namamu dulu supaya pesannya otomatis terisi.</p>
+          </div>
+          <a id="lupaPw" class="btn btn-help" href="#" target="_blank" rel="noopener">${ICON.chat}Tanya Pak Puguh</a>
+        </aside>
       </section>`;
 
     const selKelas = $('#selKelas'), selNama = $('#selNama'), pw = $('#pw'), btn = $('#btnMasuk');
@@ -113,8 +122,8 @@
     const updLupa = () => {
       const s = st.siswa;
       const msg = s
-        ? `Halo Pak, saya ${s.nama}, kelas ${st.kelas} no. absen ${s.absen}. Saya lupa password Portal Remidi. Mohon bantuannya, terima kasih.`
-        : `Halo Pak, saya lupa password Portal Remidi. Nama: ... Kelas: ... No. absen: ...`;
+        ? `Halo Pak Puguh, saya ${s.nama}, kelas ${st.kelas} no. absen ${s.absen}. Saya lupa password Portal Remidi. Mohon bantuannya, terima kasih.`
+        : `Halo Pak Puguh, saya lupa password Portal Remidi. Nama: ... Kelas: ... No. absen: ...`;
       $('#lupaPw').href = waLink(msg);
     };
     const updState = () => {
@@ -173,8 +182,12 @@
         store.set(KEY_SESI, r);
         showBeranda();
       } catch (e) {
-        $('#loginErr').textContent = e.message;
+        $('#loginErr').textContent = /password salah/i.test(e.message)
+          ? 'Password salah. Kalau lupa, tekan tombol "Tanya Pak Puguh" di bawah.'
+          : e.message;
         $('#loginErr').hidden = false;
+        const hc = $('.help-card');
+        if (hc) { hc.classList.remove('is-attn'); void hc.offsetWidth; hc.classList.add('is-attn'); }
       } finally { setBusy(btn, false); }
     };
   }
@@ -228,7 +241,8 @@
       if (a.status === 'DITOLAK' && a.catatan) note = `<p class="row-note is-err">Catatan guru: ${esc(a.catatan)}</p>`;
       if (a.status === 'TUNTAS' || a.status === 'TUNTAS_REMIDI') note = `<p class="row-note is-ok">Kamu tuntas (Lulus). Nilai akan dibagikan saat pembagian rapor.</p>`;
       if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang memeriksa foto pekerjaanmu.</p>`;
-      if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Hubungi guru jika perlu dibuka kembali.</p>`;
+      if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Kalau perlu dibuka kembali,
+        <a href="${waLink(`Halo Pak Puguh, saya ${d.siswa.nama}, kelas ${d.siswa.kelas} no. absen ${d.siswa.absen}. Waktu remidi ${a.nama} sudah ditutup. Bolehkah dibuka kembali? Terima kasih.`)}" target="_blank" rel="noopener">tanya Pak Puguh</a>.</p>`;
       if (a.status === 'REMIDI' && a.tutup && !isNaN(batasMs(a.tutup))) note += `
         <div class="countdown" data-batas="${batasMs(a.tutup)}" role="timer" aria-live="off">
           <span class="cd-label">Sisa waktu</span><b class="cd-val num" data-sisa></b>
