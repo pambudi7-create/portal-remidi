@@ -154,8 +154,14 @@
   }
 
   const optKelas = (sel) => `<option value="">Semua kelas</option>` + A.data.kelas.map(k => `<option ${sel === k ? 'selected' : ''}>${esc(k)}</option>`).join('');
-  const optAses = (sel, semua = true) => (semua ? `<option value="">Semua asesmen</option>` : '') +
-    A.data.asesmen.map(a => `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.jenjang + ' · ' + a.nama)}</option>`).join('');
+  /** Jenjang dari nama kelas: 'VII A' → 'VII', 'VIII F' → 'VIII'. */
+  const jenjangKelas = k => String(k || '').trim().split(/\s+/)[0];
+  /** Asesmen yang cocok dengan kelas (semua asesmen jika kelas kosong). */
+  const asesKelas = kelas => A.data.asesmen.filter(a => !kelas || a.jenjang === jenjangKelas(kelas));
+  /** Kosongkan pilihan asesmen yang tidak cocok dengan kelas yang baru dipilih. */
+  const cocokAses = (id, kelas) => (id && !asesKelas(kelas).some(a => a.id === id)) ? '' : id;
+  const optAses = (sel, semua = true, kelas = '') => (semua ? `<option value="">Semua asesmen</option>` : '') +
+    asesKelas(kelas).map(a => `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.jenjang + ' · ' + a.nama)}</option>`).join('');
 
   // ------------------------------------------------------------
   // TAB VERIFIKASI
@@ -174,7 +180,7 @@
           ${[['MENUNGGU', 'Menunggu verifikasi'], ['DISETUJUI', 'Disetujui'], ['DITOLAK', 'Ditolak'], ['BELUM_TUNTAS', 'Belum tuntas'], ['DRAF', 'Sedang mengunggah'], ['', 'Semua status']]
             .map(([v, l]) => `<option value="${v}" ${f.vStatus === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
-        <select class="input" id="fa">${optAses(f.vAses)}</select>
+        <select class="input" id="fa">${optAses(f.vAses, true, f.vKelas)}</select>
         <select class="input" id="fk">${optKelas(f.vKelas)}</select>
       </div>
       ${list.length ? `<div class="table-wrap"><table class="tbl">
@@ -186,7 +192,7 @@
         : `<div class="card soft muted">Tidak ada data untuk filter ini.</div>`}`;
     $('#fs').onchange = e => { f.vStatus = e.target.value; tabVerif(); };
     $('#fa').onchange = e => { f.vAses = e.target.value; tabVerif(); };
-    $('#fk').onchange = e => { f.vKelas = e.target.value; tabVerif(); };
+    $('#fk').onchange = e => { f.vKelas = e.target.value; f.vAses = cocokAses(f.vAses, f.vKelas); tabVerif(); };
     $$('tr[data-id]', body).forEach(tr => tr.onclick = () => detail(tr.dataset.id, list.map(x => x.id)));
   }
 
@@ -332,7 +338,7 @@
     $('#tabBody').innerHTML = `
       <div class="filters">
         <select class="input" id="rk" aria-label="Filter kelas">${optKelas(f.rKelas)}</select>
-        <select class="input" id="ra" aria-label="Filter asesmen">${optAses(f.rAses)}</select>
+        <select class="input" id="ra" aria-label="Filter asesmen">${optAses(f.rAses, true, f.rKelas)}</select>
         <select class="input" id="rs" aria-label="Filter status">
           <option value="">Semua status</option>
           ${Object.entries(GRUP).map(([k, g]) => `<option value="${k}" ${f.rStat === k ? 'selected' : ''}>${g.label}</option>`).join('')}
@@ -358,7 +364,7 @@
           <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')
           : '<tr><td colspan="9" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
     const set = (k, v) => { f[k] = v; tabRekap(); };
-    $('#rk').onchange = e => set('rKelas', e.target.value);
+    $('#rk').onchange = e => { f.rAses = cocokAses(f.rAses, e.target.value); set('rKelas', e.target.value); };
     $('#ra').onchange = e => set('rAses', e.target.value);
     $('#rs').onchange = e => set('rStat', e.target.value);
     $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
@@ -445,7 +451,7 @@
       <div class="card">
         <div class="filters" style="margin:0">
           <select class="input" id="bkA">${optAses('', false)}</select>
-          <select class="input" id="bkK">${A.data.kelas.map(k => `<option>${esc(k)}</option>`).join('')}</select>
+          <select class="input" id="bkK">${A.data.kelas.filter(k => !A.data.asesmen[0] || jenjangKelas(k) === A.data.asesmen[0].jenjang).map(k => `<option>${esc(k)}</option>`).join('')}</select>
           <input class="input" id="bkN" type="number" min="1" max="60" placeholder="No. absen" style="max-width:120px">
           <input class="input" id="bkS" type="datetime-local" title="Sampai tanggal dan jam (kosong = tanpa batas)" aria-label="Sampai tanggal dan jam" style="max-width:230px">
           <input class="input" id="bkC" placeholder="Catatan (opsional)">
@@ -466,6 +472,10 @@
       catch (er) { gagal(er); setBusy(e.currentTarget, false); }
     };
     $$('[data-edit]').forEach(b => b.onclick = () => editorSoal(b.dataset.edit));
+    $('#bkA').onchange = () => {
+      const a = A.data.asesmen.find(x => x.id === $('#bkA').value);
+      $('#bkK').innerHTML = A.data.kelas.filter(k => !a || jenjangKelas(k) === a.jenjang).map(k => `<option>${esc(k)}</option>`).join('');
+    };
     $('#bkAdd').onclick = async (e) => {
       const data = { asesmen: $('#bkA').value, kelas: $('#bkK').value, absen: $('#bkN').value, sampai: $('#bkS').value, catatan: $('#bkC').value };
       if (!data.absen) { toast('Isi nomor absen.', true); return; }
