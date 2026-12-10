@@ -376,6 +376,7 @@
     catch (e) { gagal(e); return; }
     if (!soal.length) soal.push(baru());
     let kotor = false;
+    let mode = A.f.edMode || 'dua';
 
     function baru() { return { soal: '', gambar: '', gambarData: '', opsi: { A: '', B: '', C: '', D: '' }, kunci: '' }; }
 
@@ -388,41 +389,66 @@
           <button class="btn btn-primary" id="save">Simpan semua soal</button>
         </div>
         <div class="notice mt small">
-          Rumus ditulis dengan LaTeX di antara tanda dolar, misalnya <code class="kbd">$\\frac{3}{4}$</code>, <code class="kbd">$x^2 + 5x - 6 = 0$</code>,
-          <code class="kbd">$\\sqrt{144}$</code>. Pakai <code class="kbd">$$ ... $$</code> untuk rumus di baris sendiri. Pratinjau muncul di bawah kotak isian.
+          Rumus ditulis dengan LaTeX di antara tanda dolar, misalnya <code class="kbd">$\\dfrac{3}{4}$</code>, <code class="kbd">$x^2 + 5x - 6 = 0$</code>,
+          <code class="kbd">$\\sqrt{144}$</code>. Pakai <code class="kbd">$$ ... $$</code> untuk rumus di baris sendiri.
         </div>
-        <div id="qList" class="mt"></div>
+        <div class="seg mt" role="tablist" aria-label="Mode tampilan editor">
+          <button class="seg-btn" role="tab" data-mode="dua" aria-selected="${mode === 'dua'}">Mentah + tampilan</button>
+          <button class="seg-btn" role="tab" data-mode="lihat" aria-selected="${mode === 'lihat'}">Tampilan saja</button>
+        </div>
+        <div id="qList" class="mt ${mode === 'lihat' ? 'only-view' : ''}"></div>
         <button class="btn btn-ghost btn-block mt" id="add">+ Tambah soal</button>`;
       const list = $('#qList');
       list.innerHTML = soal.map((s, i) => `
         <div class="editor-q" data-i="${i}">
           <div class="head">
             <b class="grow">Soal ${i + 1}</b>
-            <button class="btn btn-ghost btn-sm" data-up ${i === 0 ? 'disabled' : ''} title="Naikkan">↑</button>
-            <button class="btn btn-ghost btn-sm" data-down ${i === soal.length - 1 ? 'disabled' : ''} title="Turunkan">↓</button>
+            <button class="btn btn-ghost btn-sm" data-up ${i === 0 ? 'disabled' : ''} title="Naikkan" aria-label="Naikkan soal">↑</button>
+            <button class="btn btn-ghost btn-sm" data-down ${i === soal.length - 1 ? 'disabled' : ''} title="Turunkan" aria-label="Turunkan soal">↓</button>
             <button class="btn btn-danger btn-sm" data-del>Hapus</button>
           </div>
-          <textarea class="input" data-f="soal" rows="3" placeholder="Tulis soal di sini...">${esc(s.soal)}</textarea>
-          <div class="preview" data-p="soal"></div>
-          <div class="row mt">
-            ${s.gambarData ? `<img src="${s.gambarData}" style="max-height:160px;border:1px solid var(--garis);border-radius:8px" alt="Gambar soal">` : ''}
-            <label class="btn btn-ghost btn-sm">${s.gambarData ? 'Ganti gambar' : '+ Tambah gambar'}<input type="file" accept="image/*" data-img hidden></label>
-            ${s.gambarData ? '<button class="btn btn-danger btn-sm" data-imgdel>Hapus gambar</button>' : ''}
-          </div>
-          <div class="small muted mt">Pilihan jawaban (klik huruf untuk menandai kunci):</div>
-          <div class="editor-opts mt">
-            ${['A', 'B', 'C', 'D'].map(k => `<div><div class="opt-in">
-              <button type="button" class="k ${s.kunci === k ? 'on' : ''}" data-key="${k}" title="Jadikan kunci">${k}</button>
-              <input class="input" data-o="${k}" value="${esc(s.opsi[k])}" placeholder="Pilihan ${k}"></div>
-              <div class="preview" data-p="${k}" style="margin-left:42px"></div></div>`).join('')}
+          <div class="ed-grid">
+            <div class="ed-raw">
+              <div class="ed-label">LaTeX mentah</div>
+              <textarea class="input code" data-f="soal" rows="4" placeholder="Tulis soal di sini..." aria-label="Teks soal ${i + 1}">${esc(s.soal)}</textarea>
+              <div class="row mt">
+                <label class="btn btn-ghost btn-sm">${s.gambarData ? 'Ganti gambar' : '+ Tambah gambar'}<input type="file" accept="image/*" data-img hidden></label>
+                ${s.gambarData ? '<button class="btn btn-danger btn-sm" data-imgdel>Hapus gambar</button>' : ''}
+              </div>
+              <div class="small muted mt">Pilihan jawaban (klik huruf untuk menandai kunci):</div>
+              <div class="ed-opts mt">
+                ${['A', 'B', 'C', 'D'].map(k => `<div class="opt-in">
+                  <button type="button" class="k ${s.kunci === k ? 'on' : ''}" data-key="${k}" title="Jadikan kunci" aria-label="Jadikan ${k} kunci">${k}</button>
+                  <input class="input code" data-o="${k}" value="${esc(s.opsi[k])}" placeholder="Pilihan ${k}" aria-label="Pilihan ${k} soal ${i + 1}"></div>`).join('')}
+              </div>
+            </div>
+            <div class="ed-view">
+              <div class="ed-label">Tampilan siswa</div>
+              <div class="q ed-q" data-view></div>
+            </div>
           </div>
         </div>`).join('');
 
       const preview = (card, i) => {
-        const s = soal[i];
-        const set = (k, v) => { const el = $(`[data-p="${k}"]`, card); el.textContent = v; math(el); };
-        set('soal', s.soal); ['A', 'B', 'C', 'D'].forEach(k => set(k, s.opsi[k]));
+        const s = soal[i], v = $('[data-view]', card);
+        v.innerHTML = `
+          <div class="q-no">Soal ${i + 1}</div>
+          <div class="q-text">${s.soal.trim() ? esc(s.soal) : '<span class="muted">(soal masih kosong)</span>'}</div>
+          ${s.gambarData ? `<div class="q-img-btn"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}"></div>` : ''}
+          <div class="opts">${['A', 'B', 'C', 'D'].map(k => `
+            <div class="opt ${s.kunci === k ? 'is-key' : ''}"><span class="key">${k}</span>
+              <span class="val">${s.opsi[k].trim() ? esc(s.opsi[k]) : '<span class="muted">(kosong)</span>'}</span>
+              ${s.kunci === k ? '<span class="key-tag">Kunci</span>' : ''}</div>`).join('')}
+          </div>
+          ${s.kunci ? '' : '<p class="small key-miss">Kunci belum dipilih.</p>'}`;
+        math(v);
       };
+
+      $$('.seg-btn').forEach(b => b.onclick = () => {
+        mode = A.f.edMode = b.dataset.mode;
+        $$('.seg-btn').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+        list.classList.toggle('only-view', mode === 'lihat');
+      });
 
       $$('.editor-q', list).forEach(card => {
         const i = +card.dataset.i, s = soal[i];
@@ -434,6 +460,7 @@
         $$('[data-key]', card).forEach(b => b.onclick = () => {
           s.kunci = b.dataset.key; kotor = true;
           $$('[data-key]', card).forEach(x => x.classList.toggle('on', x === b));
+          preview(card, i);
         });
         $('[data-up]', card).onclick = () => { [soal[i - 1], soal[i]] = [soal[i], soal[i - 1]]; kotor = true; gambar(); };
         $('[data-down]', card).onclick = () => { [soal[i + 1], soal[i]] = [soal[i], soal[i + 1]]; kotor = true; gambar(); };

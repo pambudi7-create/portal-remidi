@@ -378,3 +378,25 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
   .topbar .btn-sm { padding: 6px 11px; }
   .brand-logo { width: 30px; height: 30px; }
 }
+
+/* editor soal: LaTeX mentah + tampilan siswa */
+.seg { display: inline-flex; gap: 4px; padding: 5px; border-radius: 14px; background: var(--bg); box-shadow: var(--inset-sm); }
+.seg-btn { padding: 8px 14px; min-height: 40px; border: 0; border-radius: 10px; background: transparent; font-weight: 600; color: var(--text-2); transition: box-shadow var(--t), color var(--t); }
+.seg-btn[aria-selected="true"] { color: var(--primary); box-shadow: var(--raise-sm); }
+.ed-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (max-width: 900px) { .ed-grid { grid-template-columns: minmax(0, 1fr); } }
+.ed-label { font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-bottom: 8px; }
+.ed-opts { display: grid; gap: 10px; }
+.input.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; line-height: 1.5; }
+.ed-q { padding: 18px 16px; }
+.ed-q .opt { cursor: default; min-height: 48px; }
+.ed-q .opt:hover { color: inherit; }
+.ed-q .opt.is-key { box-shadow: var(--inset-sm); }
+.ed-q .opt.is-key .key { background: linear-gradient(145deg, #1a8f45, #137234); color: #fff; box-shadow: none; }
+.key-tag { margin-left: auto; align-self: center; flex: none; font-size: 12px; font-weight: 700; color: #137234; background: #dcf3e4; border-radius: 99px; padding: 2px 9px; }
+.key-miss { margin-top: 12px; color: var(--accent); font-weight: 600; }
+.only-view .ed-raw, .only-view .ed-view .ed-label { display: none; }
+.only-view .ed-grid { grid-template-columns: minmax(0, 1fr); }
+.only-view .editor-q { padding: 14px; }
+.only-view .ed-q { box-shadow: none; padding: 6px 4px; }
+.only-view .ed-q .q-no { display: none; }
