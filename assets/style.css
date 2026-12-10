@@ -447,9 +447,29 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .guru-bar b { color: #fde68a; }
 .guru-bar button { background: transparent; border: 1px solid rgba(255,255,255,.5); color: #fff; border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 600; }
 
-/* status antrean verifikasi di bilah atas */
-.q-stat { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: var(--bg); box-shadow: var(--raise-sm); white-space: nowrap; }
+/* status antrean verifikasi di bilah atas: kapsul cekung, tombol kirim timbul di dalamnya */
+.q-box { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 4px 4px 14px; border-radius: 999px; background: var(--bg); box-shadow: var(--inset-sm); white-space: nowrap; }
+.q-box:has(.q-send[hidden]) { padding-right: 14px; }
+.q-stat { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.q-stat::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .q-stat.is-ok { color: #15803d; }
 .q-stat.is-antre { color: #b45309; }
 .q-stat.is-kirim { color: var(--primary); }
+.q-stat.is-kirim::before { animation: qPulse 1s ease-in-out infinite; }
 .q-stat.is-gagal { color: #b91c1c; }
+.q-send { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--bg); color: var(--primary); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: var(--raise-sm); transition: box-shadow var(--t), transform var(--t); }
+.q-send svg { width: 15px; height: 15px; }
+.q-send:hover:not(:disabled) { box-shadow: -4px -4px 9px var(--hi), 4px 4px 9px var(--lo); }
+.q-send:active:not(:disabled) { box-shadow: var(--inset-sm); transform: scale(.98); }
+.q-send:focus-visible { outline: none; box-shadow: var(--raise-sm), var(--ring); }
+.q-send:disabled { opacity: .5; cursor: not-allowed; }
+@keyframes qPulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .q-stat.is-kirim::before { animation: none; } }
+@media (max-width: 560px) {
+  .wide .topbar-inner { flex-wrap: wrap; row-gap: 10px; }
+  .wide .topbar .btn-sm { white-space: nowrap; }
+  .wide .topbar .brand { flex: 1; min-width: 0; }
+  .wide .topbar .brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wide .topbar .spacer { display: none; }
+  .q-box { order: 5; flex-basis: 100%; justify-content: space-between; }
+}

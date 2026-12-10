@@ -46,12 +46,12 @@
   const simpanQ = () => store.set(KEY_Q, Q.isi);
 
   function statusQ(mode) {
-    const el = $('#qStat'), btn = $('#qKirim');
-    if (!el) return;
-    if (!A.token) { el.hidden = true; if (btn) btn.hidden = true; return; }
+    const el = $('#qStat'), btn = $('#qKirim'), box = $('#qBox');
+    if (!el || !box) return;
+    if (!A.token) { box.hidden = true; return; }
     const n = jumlahQ();
-    if (btn) { btn.hidden = !n || mode === 'kirim'; btn.disabled = Q.jalan; }
-    el.hidden = false;
+    btn.hidden = !n || mode === 'kirim'; btn.disabled = Q.jalan;
+    box.hidden = false;
     el.className = 'q-stat ' + (mode === 'kirim' ? 'is-kirim' : mode === 'gagal' && n ? 'is-gagal' : n ? 'is-antre' : 'is-ok');
     el.textContent = mode === 'kirim' ? 'Mengirim...'
       : mode === 'gagal' && n ? `Gagal, dicoba lagi (${n} belum terkirim)`
