@@ -400,3 +400,8 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .only-view .editor-q { padding: 14px; }
 .only-view .ed-q { box-shadow: none; padding: 6px 4px; }
 .only-view .ed-q .q-no { display: none; }
+
+/* footer */
+.wrap { padding-bottom: 40px; }
+.site-foot { text-align: center; padding: 8px 16px calc(28px + env(safe-area-inset-bottom)); font-size: 13.5px; color: var(--text-3); letter-spacing: .01em; }
+.site-foot b { font-weight: 600; color: var(--text-2); }
