@@ -470,6 +470,13 @@ function soalAsesmen_(asesId, denganKunci) {
 function apiAmbilSoal(d, tok) {
   var me = siswa_(tok);
   var x = cekBolehKerjakan_(me, d.asesmen);
+  // Lihat soal saja (tanpa kunci) saat foto ditolak / pengiriman belum selesai, agar siswa bisa menulis ulang pekerjaannya.
+  if (d.lihat && ['DITOLAK', 'DRAF', 'MENUNGGU'].indexOf(x.status.kode) >= 0) {
+    var soalLihat = soalAsesmen_(d.asesmen, false);
+    if (!soalLihat.length) throw new Error('Soal untuk asesmen ini belum tersedia.');
+    var t = x.status.terakhir;
+    return { asesmen: { id: x.ases.id, nama: x.ases.nama }, soal: soalLihat, jawaban: t ? String(t.jawaban || '') : '', lihat: true };
+  }
   if (x.status.kode !== 'REMIDI') throw new Error('Asesmen ini tidak sedang bisa dikerjakan.');
   var soal = soalAsesmen_(d.asesmen, false);
   if (!soal.length) throw new Error('Soal remidi untuk asesmen ini belum tersedia. Tunggu info dari guru ya.');

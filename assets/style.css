@@ -473,3 +473,14 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
   .wide .topbar .spacer { display: none; }
   .q-box { order: 5; flex-basis: 100%; justify-content: space-between; }
 }
+
+/* lihat soal lagi saat unggah ulang foto */
+.lihat-soal { margin-bottom: 22px; padding: 0; }
+.lihat-soal > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 16px 20px; font-weight: 700; color: var(--primary); border-radius: var(--r-lg); }
+.lihat-soal > summary::-webkit-details-marker { display: none; }
+.lihat-soal > summary::before { content: "▸"; transition: transform var(--t); }
+.lihat-soal[open] > summary::before { transform: rotate(90deg); }
+.lihat-soal > summary:focus-visible { box-shadow: var(--ring); }
+.lihat-soal > div { padding: 0 20px 20px; }
+.opt.is-static { cursor: default; }
+.opt-mine { margin-left: auto; font-weight: 700; color: var(--primary); }

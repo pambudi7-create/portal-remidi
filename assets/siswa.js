@@ -426,6 +426,11 @@
       </header>
       ${ctx.mode === 'ulang' && ctx.ases.catatan ? `<div class="callout is-err"><p><b>Catatan guru:</b> ${esc(ctx.ases.catatan)}</p></div>` : ''}
       ${ctx.mode === 'lanjut' && urutMulai ? `<div class="callout is-info"><p>${urutMulai} foto sudah terkirim sebelumnya. Tambahkan foto yang belum, lalu tekan Kirim.</p></div>` : ''}
+      ${ctx.mode !== 'baru' ? `
+      <details class="card lihat-soal" id="lihatSoal">
+        <summary><span>Lihat soal lagi</span><span class="tiny muted">untuk menulis ulang cara pengerjaan di buku</span></summary>
+        <div id="lihatIsi">${loading('Memuat soal...')}</div>
+      </details>` : ''}
       <div class="callout is-info">
         <p><b>Sebelum memfoto</b></p>
         <ul>
@@ -483,6 +488,32 @@
       $('#kirim').disabled = mengirim || !$('#yakin').checked || (!adaBaru && !urutMulai && !files.length);
     };
 
+    const lihat = $('#lihatSoal');
+    if (lihat) lihat.addEventListener('toggle', async () => {
+      if (!lihat.open || lihat.dataset.ok) return;
+      const isi = $('#lihatIsi');
+      try {
+        const d = await api('ambilSoal', { asesmen: ctx.ases.id, lihat: 1 }, S.sesi.token);
+        const jw = String(d.jawaban || '').split('');
+        isi.innerHTML = `
+          <p class="small muted">Jawaban pilihan ganda kamu sudah tersimpan dan tidak perlu diubah. Tulis ulang cara pengerjaannya di buku, lalu foto halaman itu.</p>
+          <ol class="q-list">${d.soal.map((s, i) => `
+            <li class="q">
+              <p class="q-no">Soal ${i + 1}</p>
+              <div class="q-text">${esc(s.soal)}</div>
+              ${s.gambarData ? `<button type="button" class="q-img-btn" data-zoom aria-label="Perbesar gambar soal ${i + 1}"><img class="q-img" src="${s.gambarData}" alt="Gambar soal ${i + 1}" loading="lazy" decoding="async"></button>` : ''}
+              <div class="opts">${['A', 'B', 'C', 'D'].map(k => `
+                <div class="opt is-static" aria-pressed="${jw[i] === k}"><span class="key">${k}</span><span class="val">${esc(s.opsi[k])}</span>${jw[i] === k ? '<span class="tiny opt-mine">Jawabanmu</span>' : ''}</div>`).join('')}
+              </div>
+            </li>`).join('')}</ol>`;
+        math(isi);
+        $$('[data-zoom]', isi).forEach(b => b.onclick = () => viewer($('img', b).src, 'Gambar soal'));
+        lihat.dataset.ok = '1';
+      } catch (e) {
+        if (sesiHabis(e)) return;
+        isi.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`;
+      }
+    });
     $('#fileIn').onchange = async (e) => {
       const pilihan = Array.from(e.target.files || []);
       e.target.value = '';
