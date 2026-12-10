@@ -434,3 +434,15 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .help-card.is-attn { outline: 3px solid var(--accent-bright); outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) { .help-card.is-attn { animation: helpNudge .5s ease 2; } }
 @keyframes helpNudge { 30% { transform: translateX(-4px); } 70% { transform: translateX(4px); } }
+
+/* rekap: kotak angka bisa diklik untuk menyaring */
+.stats-6 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.stat-btn { border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: box-shadow var(--t), color var(--t); }
+.stat-btn:hover .l { color: var(--primary); }
+.stat-btn[aria-pressed="true"] { box-shadow: var(--inset); }
+.stat-btn[aria-pressed="true"] .l { color: var(--primary); font-weight: 600; }
+/* banner mode guru di portal siswa */
+.guru-bar { background: #1e293b; color: #fff; font-size: 14px; }
+.guru-bar-inner { max-width: 640px; margin: 0 auto; padding: 8px 16px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.guru-bar b { color: #fde68a; }
+.guru-bar button { background: transparent; border: 1px solid rgba(255,255,255,.5); color: #fff; border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 600; }

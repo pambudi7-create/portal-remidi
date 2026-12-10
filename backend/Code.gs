@@ -77,7 +77,8 @@ var ROUTES = {
   adminBukaKhusus: apiAdminBukaKhusus,
   adminHapusBukaKhusus: apiAdminHapusBukaKhusus,
   adminSimpanPengaturan: apiAdminSimpanPengaturan,
-  adminGantiSandi: apiAdminGantiSandi
+  adminGantiSandi: apiAdminGantiSandi,
+  adminMasukSiswa: apiAdminMasukSiswa
 };
 
 function out_(obj) {
@@ -759,6 +760,18 @@ function apiAdminPassword(d, tok) {
     if (k) out.push({ kelas: k.kelas, absen: s.absen, nama: s.nama, panggilan: s.panggilan, password: s.password });
   });
   return out;
+}
+
+/** Guru masuk ke dashboard siswa tanpa password (sesi 2 jam, ditandai sebagai mode guru). */
+function apiAdminMasukSiswa(d, tok) {
+  admin_(tok);
+  var kelas = norm_(d.kelas), absen = parseInt(d.absen, 10);
+  if (cfg_().KELAS_LIST.map(norm_).indexOf(kelas) < 0) throw new Error('Kelas tidak terdaftar.');
+  var k = kelasSSO_(kelas);
+  var s = sso_().filter(function (x) { return x.kelasSSO === k && x.absen === absen; })[0];
+  if (!s) throw new Error('Siswa tidak ditemukan.');
+  var token = buatToken_({ r: 's', k: kelas, a: absen, n: s.nama, g: 1, exp: Date.now() + 2 * 3600 * 1000 });
+  return { token: token, siswa: { kelas: kelas, absen: absen, nama: s.nama, panggilan: s.panggilan }, guru: true };
 }
 
 function apiAdminBukaKhusus(d, tok) {

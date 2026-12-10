@@ -12,7 +12,7 @@
     soalCache: {},    // asesmenId -> daftar soal + kunci
     fotoCache: {},    // fileId -> objectURL
     pw: null,         // daftar password (dimuat saat tab dibuka)
-    f: { vStatus: 'MENUNGGU', vAses: '', vKelas: '', rKelas: '', rAses: '' }
+    f: { vStatus: 'MENUNGGU', vAses: '', vKelas: '', rKelas: '', rAses: '', rStat: '' }
   };
 
   const LABEL = {
@@ -90,14 +90,67 @@
     view.innerHTML = `
       <div class="row between" style="margin-bottom:6px">
         <div><h1>Portal Remidi</h1><div class="small muted">Semester ${esc(A.data.pengaturan.SEMESTER)} · KKTP ${A.data.kktp}</div></div>
-        <a class="btn btn-ghost btn-sm" href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">Buka spreadsheet</a>
+        <div class="row" style="gap:10px">
+          <button class="btn btn-accent btn-sm" id="btnSiswa">Dashboard siswa</button>
+          <a class="btn btn-ghost btn-sm" href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">Buka spreadsheet</a>
+        </div>
       </div>
       <nav class="tabs" role="tablist">
         ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}</button>`).join('')}
       </nav>
       <section id="tabBody"></section>`;
     $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); render(); });
+    $('#btnSiswa').onclick = dialogSiswa;
     ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
+  }
+
+  /** Dialog: buka portal siswa, atau masuk sebagai siswa tertentu tanpa password. */
+  async function dialogSiswa() {
+    const portal = location.href.replace(/admin\.html.*$/, '');
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="dsTitle">
+      <h2 id="dsTitle" style="margin-top:0">Dashboard siswa</h2>
+      <p class="small muted">Lihat portal persis seperti yang dilihat siswa. Terbuka di tab baru.</p>
+      <div class="field"><label class="lbl" for="dsK">Kelas</label>
+        <select class="input" id="dsK"><option value="">Pilih kelas</option>${A.data.kelas.map(k => `<option>${esc(k)}</option>`).join('')}</select></div>
+      <div class="field"><label class="lbl" for="dsN">Nama siswa</label>
+        <select class="input" id="dsN" disabled><option value="">Pilih kelas dulu</option></select></div>
+      <div class="notice small" style="margin-bottom:14px">Masuk sebagai siswa berarti Bapak/Ibu bisa melihat dan mengerjakan atas nama siswa itu. Sesi berlaku 2 jam.</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        <button class="btn btn-primary grow" id="dsMasuk" disabled>Masuk sebagai siswa ini</button>
+        <a class="btn btn-ghost grow" href="${esc(portal)}" target="_blank" rel="noopener">Buka halaman login siswa</a>
+      </div>
+      <button class="btn btn-ghost btn-sm mt" data-close style="width:100%">Tutup</button>
+    </div>`;
+    document.body.appendChild(m);
+    const tutup = () => m.remove();
+    $('[data-close]', m).onclick = tutup;
+    m.addEventListener('click', e => { if (e.target === m) tutup(); });
+    const selK = $('#dsK', m), selN = $('#dsN', m), btn = $('#dsMasuk', m);
+    selK.onchange = async () => {
+      selN.disabled = true; btn.disabled = true;
+      selN.innerHTML = '<option value="">Memuat...</option>';
+      try {
+        if (!A.pw) A.pw = await api('adminPassword', {}, A.token);
+        const list = A.pw.filter(x => x.kelas === selK.value).sort((a, b) => a.absen - b.absen);
+        selN.innerHTML = '<option value="">Pilih nama</option>' + list.map(x => `<option value="${x.absen}">${x.absen}. ${esc(x.nama)}</option>`).join('');
+        selN.disabled = !list.length;
+      } catch (e) { gagal(e); selN.innerHTML = '<option value="">Gagal memuat</option>'; }
+    };
+    selN.onchange = () => { btn.disabled = !selN.value; };
+    btn.onclick = async () => {
+      // buka tab lebih dulu (agar tidak diblokir browser), lalu isi alamatnya setelah token didapat
+      const w = window.open('', '_blank');
+      setBusy(btn, true, 'Menyiapkan...');
+      try {
+        const r = await api('adminMasukSiswa', { kelas: selK.value, absen: +selN.value }, A.token);
+        const sesi = btoa(unescape(encodeURIComponent(JSON.stringify(r))));
+        const url = `${portal}#sesi=${encodeURIComponent(sesi)}`;
+        if (w) w.location.href = url; else location.href = url;
+        tutup();
+      } catch (e) { if (w) w.close(); gagal(e); setBusy(btn, false); }
+    };
   }
 
   const optKelas = (sel) => `<option value="">Semua kelas</option>` + A.data.kelas.map(k => `<option ${sel === k ? 'selected' : ''}>${esc(k)}</option>`).join('');
@@ -259,33 +312,82 @@
   // ------------------------------------------------------------
   // TAB REKAP
   // ------------------------------------------------------------
+  /** Kelompok status untuk filter rekap. */
+  const GRUP = {
+    belum: { label: 'Belum mengerjakan', cek: r => ['REMIDI', 'DITUTUP'].includes(r.status) && !r.percobaan },
+    coba: { label: 'Sudah mencoba, belum tuntas', cek: r => ['REMIDI', 'DITUTUP'].includes(r.status) && r.percobaan > 0 },
+    draf: { label: 'Sedang mengunggah foto', cek: r => r.status === 'DRAF' },
+    tolak: { label: 'Foto ditolak', cek: r => r.status === 'DITOLAK' },
+    tunggu: { label: 'Menunggu verifikasi', cek: r => r.status === 'MENUNGGU' },
+    tuntas: { label: 'Tuntas', cek: r => ['TUNTAS', 'TUNTAS_REMIDI'].includes(r.status) }
+  };
+
   function tabRekap() {
     const f = A.f;
-    const rows = A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rAses || r.asesmenId === f.rAses));
-    const hit = k => rows.filter(r => k.includes(r.status)).length;
+    const dasar = A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rAses || r.asesmenId === f.rAses));
+    const rows = f.rStat && GRUP[f.rStat] ? dasar.filter(GRUP[f.rStat].cek) : dasar;
+    const n = k => dasar.filter(GRUP[k].cek).length;
+    const kartu = (k, label, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-stat="${k}" aria-pressed="${f.rStat === k}">
+        <div class="v">${n(k)}</div><div class="l">${label}</div></button>`;
     $('#tabBody').innerHTML = `
       <div class="filters">
-        <select class="input" id="rk">${optKelas(f.rKelas)}</select>
-        <select class="input" id="ra">${optAses(f.rAses)}</select>
+        <select class="input" id="rk" aria-label="Filter kelas">${optKelas(f.rKelas)}</select>
+        <select class="input" id="ra" aria-label="Filter asesmen">${optAses(f.rAses)}</select>
+        <select class="input" id="rs" aria-label="Filter status">
+          <option value="">Semua status</option>
+          ${Object.entries(GRUP).map(([k, g]) => `<option value="${k}" ${f.rStat === k ? 'selected' : ''}>${g.label}</option>`).join('')}
+        </select>
         <div class="spacer grow"></div>
+        <button class="btn btn-ghost btn-sm" id="salinWa" ${rows.length ? '' : 'disabled'}>Salin daftar untuk WA</button>
         <button class="btn btn-primary btn-sm" id="xls">Ekspor Excel</button>
       </div>
-      <div class="stats">
-        <div class="stat"><div class="v">${rows.length}</div><div class="l">Data nilai</div></div>
-        <div class="stat"><div class="v">${hit(['TUNTAS'])}</div><div class="l">Tuntas sejak awal</div></div>
-        <div class="stat"><div class="v">${hit(['TUNTAS_REMIDI'])}</div><div class="l">Tuntas lewat remidi</div></div>
-        <div class="stat accent"><div class="v">${hit(['REMIDI', 'DITUTUP', 'DITOLAK', 'DRAF'])}</div><div class="l">Masih remidi</div></div>
-        <div class="stat"><div class="v">${hit(['MENUNGGU'])}</div><div class="l">Menunggu verifikasi</div></div>
+      <div class="stats stats-6">
+        ${kartu('belum', 'Belum mengerjakan', 'accent')}
+        ${kartu('coba', 'Sudah mencoba, belum tuntas')}
+        ${kartu('draf', 'Sedang mengunggah')}
+        ${kartu('tolak', 'Foto ditolak')}
+        ${kartu('tunggu', 'Menunggu verifikasi')}
+        ${kartu('tuntas', 'Tuntas')}
       </div>
+      <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring.</p>
       <div class="table-wrap"><table class="tbl">
         <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>
+        <tbody>${rows.length ? rows.map(r => `<tr>
           <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td><td>${esc(r.asesmen)}</td>
           <td class="num">${fmt(r.nilaiAsli)}</td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
-          <td>${badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')}</tbody></table></div>`;
-    $('#rk').onchange = e => { f.rKelas = e.target.value; tabRekap(); };
-    $('#ra').onchange = e => { f.rAses = e.target.value; tabRekap(); };
+          <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')
+          : '<tr><td colspan="9" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
+    const set = (k, v) => { f[k] = v; tabRekap(); };
+    $('#rk').onchange = e => set('rKelas', e.target.value);
+    $('#ra').onchange = e => set('rAses', e.target.value);
+    $('#rs').onchange = e => set('rStat', e.target.value);
+    $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
+    if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
     $('#xls').onclick = () => ekspor(rows);
+    $('#salinWa').onclick = async () => {
+      const teks = teksWa(rows, f);
+      try { await navigator.clipboard.writeText(teks); toast(`Daftar ${rows.length} siswa tersalin. Tinggal tempel di WhatsApp.`); }
+      catch (e) { window.prompt('Salin teks berikut:', teks); }
+    };
+  }
+
+  /** Teks daftar siswa siap tempel di grup WhatsApp, dikelompokkan per asesmen dan kelas. */
+  function teksWa(rows, f) {
+    const judul = f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].label : 'Daftar siswa';
+    const out = [`*${judul}*`];
+    const ases = [...new Set(rows.map(r => r.asesmen))];
+    ases.forEach(a => {
+      const ra = rows.filter(r => r.asesmen === a);
+      out.push('', `*Remidi ${a}*`);
+      [...new Set(ra.map(r => r.kelas))].sort().forEach(k => {
+        out.push(`${k}:`);
+        ra.filter(r => r.kelas === k).sort((x, y) => x.absen - y.absen)
+          .forEach((r, i) => out.push(`${i + 1}. ${r.nama} (No. ${r.absen})`));
+      });
+    });
+    const link = location.href.replace(/admin\.html.*$/, '');
+    if (['belum', 'coba', 'draf', 'tolak'].includes(f.rStat)) out.push('', `Segera kerjakan di ${link}`);
+    return out.join('\n');
   }
 
   function ekspor(rows) {

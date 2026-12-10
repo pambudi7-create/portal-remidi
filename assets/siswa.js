@@ -23,6 +23,29 @@
     beranda: null
   };
 
+  // Sesi dari admin (tombol "Dashboard siswa"): #sesi=<base64 JSON>, langsung dihapus dari alamat.
+  (function () {
+    const m = location.hash.match(/^#sesi=(.+)$/);
+    if (!m) return;
+    try {
+      const r = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+      if (r && r.token && r.siswa) { S.sesi = r; store.set(KEY_SESI, r); }
+    } catch (e) { }
+    history.replaceState(null, '', location.pathname + location.search);
+  })();
+
+  /** Penanda di atas halaman saat guru membuka dashboard atas nama siswa. */
+  function guruBar() {
+    const lama = $('#guruBar'); if (lama) lama.remove();
+    if (!S.sesi || !S.sesi.guru) return;
+    const el = document.createElement('div');
+    el.id = 'guruBar'; el.className = 'guru-bar'; el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="guru-bar-inner"><span>Mode guru · melihat sebagai <b>${esc(S.sesi.siswa.nama)}</b> (${esc(S.sesi.siswa.kelas)}/${S.sesi.siswa.absen})</span>
+      <button type="button" id="guruKeluar">Keluar</button></div>`;
+    document.body.prepend(el);
+    $('#guruKeluar').onclick = () => { store.del(KEY_SESI); S.sesi = null; guruBar(); showLogin(); };
+  }
+
   // ------------------------------------------------------------
   // Navigasi sederhana (tombol kembali HP kembali ke beranda)
   // ------------------------------------------------------------
@@ -34,6 +57,7 @@
     if (!ok) return;
     store.del(KEY_SESI);
     S.sesi = null;
+    guruBar();
     showLogin();
   };
 
@@ -180,6 +204,7 @@
         const r = await api('login', { kelas: st.kelas, absen: st.siswa.absen, password: $('#pw').value });
         S.sesi = r;
         store.set(KEY_SESI, r);
+        guruBar();
         showBeranda();
       } catch (e) {
         $('#loginErr').textContent = /password salah/i.test(e.message)
@@ -554,6 +579,7 @@
   // ------------------------------------------------------------
   (async function init() {
     try { S.info = await api('info'); $('#appName').textContent = S.info.nama; document.title = S.info.nama; } catch (e) { }
+    guruBar();
     if (S.sesi && S.sesi.token) showBeranda(); else showLogin();
   })();
 })();
