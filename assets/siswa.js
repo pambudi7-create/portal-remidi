@@ -13,6 +13,7 @@
     arrow: svg('<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>'),
     back: svg('<path d="M19 12H5"/><path d="M11 18l-6-6 6-6"/>'),
     check: svg('<path d="M20 6L9 17l-5-5"/>', 'ico ico-lg'),
+    clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 'ico ico-lg'),
     retry: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', 'ico ico-lg'),
     camera: svg('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>', 'ico ico-lg')
   };
@@ -265,7 +266,7 @@
       let note = '';
       if (a.status === 'DITOLAK' && a.catatan) note = `<p class="row-note is-err">Catatan guru: ${esc(a.catatan)}</p>`;
       if (a.status === 'TUNTAS' || a.status === 'TUNTAS_REMIDI') note = `<p class="row-note is-ok">Kamu tuntas (Lulus). Nilai akan dibagikan saat pembagian rapor.</p>`;
-      if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang mengoreksi foto pekerjaanmu.</p>`;
+      if (a.status === 'MENUNGGU') note = `<p class="row-note">Pekerjaanmu sudah terkirim. Menunggu dikoreksi Pak Puguh.</p>`;
       if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Kalau perlu dibuka kembali,
         <a href="${waLink(`Halo Pak Puguh, saya ${d.siswa.nama}, kelas ${d.siswa.kelas} no. absen ${d.siswa.absen}. Waktu remidi ${a.nama} sudah ditutup. Bolehkah dibuka kembali? Terima kasih.`)}" target="_blank" rel="noopener">tanya Pak Puguh</a>.</p>`;
       if (a.status === 'REMIDI' && a.tutup && !isNaN(batasMs(a.tutup))) note += `
@@ -600,11 +601,11 @@
   function showHasil(a, h) {
     window.scrollTo(0, 0);
     view.innerHTML = h.lulus ? `
-      <section class="result ok" aria-live="polite">
-        <div class="result-icon">${ICON.check}</div>
+      <section class="result wait" aria-live="polite">
+        <div class="result-icon">${ICON.clock}</div>
         <p class="eyebrow">${esc(a.nama)}</p>
-        <h1>Kamu lulus remidi</h1>
-        <p class="lead">Nilaimu sudah di atas KKTP. Guru akan mengoreksi foto pekerjaanmu. Statusnya bisa dilihat di beranda.</p>
+        <h1>Pekerjaanmu sudah terkirim</h1>
+        <p class="lead">Menunggu dikoreksi Pak Puguh. Statusnya bisa dilihat di beranda.</p>
         <button class="btn btn-primary btn-lg" id="home">Kembali ke beranda</button>
       </section>` : `
       <section class="result no" aria-live="polite">
