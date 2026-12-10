@@ -135,7 +135,7 @@
         <aside class="help-card" aria-labelledby="helpTitle">
           <div class="help-ico" aria-hidden="true">${ICON.help}</div>
           <div class="help-body">
-            <h2 class="help-title" id="helpTitle">Lupa password atau tidak bisa masuk?</h2>
+            <h2 class="help-title" id="helpTitle">Lupa password SSO atau tidak bisa masuk?</h2>
             <p class="help-text">Tanya Pak Puguh. Pilih kelas dan namamu dulu supaya pesannya otomatis terisi.</p>
           </div>
           <a id="lupaPw" class="btn btn-help" href="#" target="_blank" rel="noopener">${ICON.chat}Tanya Pak Puguh</a>
@@ -147,8 +147,8 @@
     const updLupa = () => {
       const s = st.siswa;
       const msg = s
-        ? `Halo Pak Puguh, saya ${s.nama}, kelas ${st.kelas} no. absen ${s.absen}. Saya lupa password Portal Remidi. Mohon bantuannya, terima kasih.`
-        : `Halo Pak Puguh, saya lupa password Portal Remidi. Nama: ... Kelas: ... No. absen: ...`;
+        ? `Halo Pak Puguh, saya ${s.nama}, kelas ${st.kelas} no. absen ${s.absen}. Saya lupa password SSO untuk masuk Portal Remidi. Mohon bantuannya, terima kasih.`
+        : `Halo Pak Puguh, saya lupa password SSO untuk masuk Portal Remidi. Nama: ... Kelas: ... No. absen: ...`;
       $('#lupaPw').href = waLink(msg);
     };
     const updState = () => {
@@ -209,7 +209,7 @@
         showBeranda();
       } catch (e) {
         $('#loginErr').textContent = /password salah/i.test(e.message)
-          ? 'Password salah. Kalau lupa, tekan tombol "Tanya Pak Puguh" di bawah.'
+          ? 'Password SSO salah. Kalau lupa, tekan tombol "Tanya Pak Puguh" di bawah.'
           : e.message;
         $('#loginErr').hidden = false;
         const hc = $('.help-card');
