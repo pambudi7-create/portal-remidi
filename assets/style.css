@@ -405,3 +405,17 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .wrap { padding-bottom: 40px; }
 .site-foot { text-align: center; padding: 8px 16px calc(28px + env(safe-area-inset-bottom)); font-size: 13.5px; color: var(--text-3); letter-spacing: .01em; }
 .site-foot b { font-weight: 600; color: var(--text-2); }
+
+/* hitung mundur batas remidi */
+.countdown { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 12px; row-gap: 2px; margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--bg); box-shadow: var(--inset-sm); }
+.countdown .cd-label { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.countdown .cd-val { font-family: Lexend, system-ui, sans-serif; font-size: 20px; font-weight: 600; color: var(--primary); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.countdown .cd-sub { grid-column: 1 / -1; font-size: 13px; color: var(--text-3); }
+.countdown.cd-dekat .cd-val, .cd-mini.cd-dekat b { color: var(--accent); }
+.countdown.cd-kritis .cd-val, .cd-mini.cd-kritis b, .countdown.cd-habis .cd-val, .cd-mini.cd-habis b { color: var(--danger); }
+.countdown.cd-kritis { background: var(--danger-soft); }
+.cd-mini { font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.cd-mini b { color: var(--primary); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) { .countdown.cd-kritis .cd-val { animation: cdPulse 2s ease-in-out infinite; } }
+@keyframes cdPulse { 50% { opacity: .6; } }
+.cd-habis .cd-pre { display: none; }

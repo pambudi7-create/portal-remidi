@@ -1,7 +1,7 @@
 /* Halaman siswa — Portal Remidi */
 (function () {
   'use strict';
-  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo } = window.U;
+  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo, tglJam, batasMs, hitungMundur } = window.U;
   const view = $('#view');
   const KEY_SESI = 'remidi_sesi';
   const svg = (p, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -219,7 +219,7 @@
       const meta = [];
       if (a.nilaiAsli !== undefined && a.nilaiAsli !== null) meta.push(`Nilai awal <b class="num">${fmt(a.nilaiAsli)}</b>`);
       if (a.percobaan) meta.push(`${a.percobaan}× percobaan`);
-      if (a.tutup && ['REMIDI', 'DITUTUP'].includes(a.status)) meta.push(`Tutup ${tglIndo(a.tutup)}`);
+      if (a.tutup && a.status === 'DITUTUP') meta.push(`Ditutup ${tglJam(a.tutup)}`);
       let act = '';
       if (a.status === 'REMIDI') act = `<button class="btn btn-accent" data-go="kerjakan" data-id="${a.id}">${a.percobaan ? 'Coba lagi' : 'Kerjakan'}${ICON.arrow}</button>`;
       if (a.status === 'DITOLAK') act = `<button class="btn btn-primary" data-go="ulang" data-id="${a.id}">Unggah ulang foto</button>`;
@@ -229,6 +229,11 @@
       if (a.status === 'TUNTAS' || a.status === 'TUNTAS_REMIDI') note = `<p class="row-note is-ok">Kamu tuntas (Lulus). Nilai akan dibagikan saat pembagian rapor.</p>`;
       if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang memeriksa foto pekerjaanmu.</p>`;
       if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Hubungi guru jika perlu dibuka kembali.</p>`;
+      if (a.status === 'REMIDI' && a.tutup && !isNaN(batasMs(a.tutup))) note += `
+        <div class="countdown" data-batas="${batasMs(a.tutup)}" role="timer" aria-live="off">
+          <span class="cd-label">Sisa waktu</span><b class="cd-val num" data-sisa></b>
+          <span class="cd-sub">Batas ${tglJam(a.tutup)}</span>
+        </div>`;
       return `<li class="ases ${s.cls}">
           <div class="ases-main">
             <div class="ases-top"><h3 class="ases-title">${esc(a.nama)}</h3><span class="status ${s.badge}">${s.label}</span></div>
@@ -256,6 +261,12 @@
           <li>Jika nilaimu sudah di atas KKTP, guru akan memeriksa fotomu. Jika belum, kamu boleh mencoba lagi.</li>
         </ol>
       </details>`;
+    hitungMundur((d.waktuServer || Date.now()) - Date.now(), () => {
+      // muat ulang sekali saja supaya status berubah menjadi Ditutup
+      if (S.cdMuatUlang) return;
+      S.cdMuatUlang = true;
+      setTimeout(() => { showBeranda(); setTimeout(() => { S.cdMuatUlang = false; }, 60000); }, 1500);
+    });
     const list = view;
 
     $$('[data-go]', list).forEach(b => b.onclick = () => {
@@ -291,7 +302,7 @@
     view.innerHTML = `
       <button class="back-link" id="back">${ICON.back}Beranda</button>
       <header class="page-head">
-        <p class="eyebrow">Percobaan ke-${d.percobaanKe} · ${total} soal${d.asesmen.tutup ? ' · tutup ' + tglIndo(d.asesmen.tutup) : ''}</p>
+        <p class="eyebrow">Percobaan ke-${d.percobaanKe} · ${total} soal${d.asesmen.tutup ? ' · batas ' + tglJam(d.asesmen.tutup) : ''}</p>
         <h1>Remidi ${esc(d.asesmen.nama)}</h1>
       </header>
       <div class="callout">
@@ -299,7 +310,9 @@
         Setelah semua soal dijawab, kamu akan diminta memfoto pekerjaan di buku.</p>
       </div>
       <div class="stickybar">
-        <div class="row between small"><span><b id="cnt" class="num">0</b> dari ${total} terjawab</span><span class="muted">Tersimpan otomatis</span></div>
+        <div class="row between small"><span><b id="cnt" class="num">0</b> dari ${total} terjawab</span>${d.asesmen.tutup && !isNaN(batasMs(d.asesmen.tutup))
+          ? `<span class="cd-mini" data-batas="${batasMs(d.asesmen.tutup)}" role="timer" aria-live="off"><span class="cd-pre">Sisa </span><b class="num" data-sisa></b></span>`
+          : '<span class="muted">Tersimpan otomatis</span>'}</div>
         <div class="progress" role="progressbar" aria-label="Soal terjawab" aria-valuemin="0" aria-valuemax="${total}"><div id="bar"></div></div>
       </div>
       <ol id="qs" class="q-list"></ol>
@@ -321,6 +334,7 @@
         </div>
       </li>`).join('');
     math(qs);
+    hitungMundur((d.waktuServer || Date.now()) - Date.now(), () => toast('Waktu remidi sudah habis. Jawaban tidak bisa dikirim lagi.', true));
 
     const upd = () => {
       const n = d.soal.filter(s => jw[s.no]).length;

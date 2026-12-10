@@ -153,5 +153,50 @@
     return `${+m[3]} ${bln} ${m[1]}`;
   }
 
-  window.U = { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo };
+  /** 'yyyy-MM-dd HH:mm' (WIB) → milidetik. Tanpa jam dianggap 23:59. */
+  function batasMs(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+    if (!m) return NaN;
+    return Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4] || '23'}:${m[5] || '59'}:00+07:00`);
+  }
+  /** '12 Des 2026, 15.00 WIB' */
+  function tglJam(s) {
+    if (!s) return '';
+    const m = String(s).match(/[ T](\d{2}):(\d{2})/);
+    return tglIndo(s) + (m ? `, ${m[1]}.${m[2]} WIB` : '');
+  }
+  /** Sisa waktu yang mudah dibaca: '2 hari 3 jam', '1 jam 20 menit', '04:59'. */
+  function sisaWaktu(ms) {
+    if (ms <= 0) return 'Waktu habis';
+    const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4), s = Math.floor(ms % 6e4 / 1e3);
+    if (d > 0) return `${d} hari ${h} jam`;
+    if (h > 0) return `${h} jam ${m} menit`;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  /**
+   * Hitung mundur untuk semua elemen [data-batas] di halaman.
+   * `selisih` = jam server − jam HP, supaya jam HP yang salah tidak berpengaruh.
+   */
+  let cdTimer = null;
+  function hitungMundur(selisih, onHabis) {
+    clearInterval(cdTimer);
+    const tick = () => {
+      const els = $$('[data-batas]');
+      if (!els.length) { clearInterval(cdTimer); return; }
+      const now = Date.now() + (selisih || 0);
+      els.forEach(el => {
+        const sisa = +el.dataset.batas - now;
+        const t = $('[data-sisa]', el) || el;
+        t.textContent = sisaWaktu(sisa);
+        el.classList.toggle('cd-dekat', sisa > 0 && sisa <= 864e5);
+        el.classList.toggle('cd-kritis', sisa > 0 && sisa <= 36e5);
+        el.classList.toggle('cd-habis', sisa <= 0);
+        if (sisa <= 0 && !el.dataset.habis) { el.dataset.habis = '1'; if (onHabis) onHabis(el); }
+      });
+    };
+    tick();
+    cdTimer = setInterval(tick, 1000);
+  }
+
+  window.U = { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo, tglJam, batasMs, sisaWaktu, hitungMundur };
 })();

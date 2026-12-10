@@ -107,6 +107,22 @@ function rows_(name) {
 }
 function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
 function now_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function sekarang_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'); }
+/**
+ * Batas waktu → 'yyyy-MM-dd HH:mm' (WIB).
+ * Tanggal tanpa jam (data lama) dianggap berlaku sampai pukul 23:59 hari itu.
+ */
+function batas_(v) {
+  if (!v) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    var d = Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm');
+    return /00:00$/.test(d) ? d.slice(0, 10) + ' 23:59' : d;
+  }
+  var t = String(v).trim().replace('T', ' ');
+  var m = t.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2})[:.](\d{2}))?/);
+  if (!m) return t;
+  return m[1] + ' ' + (m[2] ? ('0' + m[2]).slice(-2) + ':' + m[3] : '23:59');
+}
 function tgl_(v) {
   if (!v) return '';
   if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
@@ -239,7 +255,7 @@ function sso_() {
 function asesmen_() {
   return rows_(SH.ases).filter(function (r) { return r[0]; }).map(function (r) {
     return { id: String(r[0]).trim(), jenjang: norm_(r[1]), nama: String(r[2]).trim(),
-             urutan: num_(r[3]) || 0, tutup: tgl_(r[4]), ket: String(r[5] || '') };
+             urutan: num_(r[3]) || 0, tutup: batas_(r[4]), ket: String(r[5] || '') };
   }).sort(function (a, b) { return a.urutan - b.urutan; });
 }
 function sheetNilai_(jenjang) { return 'Nilai ' + jenjang; }
@@ -289,14 +305,16 @@ function cariKumpul_(id) {
 function bukaKhusus_() {
   return rows_(SH.buka).map(function (r, i) {
     return { row: i + 2, asesmen: String(r[0]).trim(), kelas: norm_(r[1]), absen: parseInt(r[2], 10),
-             sampai: tgl_(r[3]), catatan: String(r[4] || '') };
+             sampai: batas_(r[3]), catatan: String(r[4] || '') };
   }).filter(function (b) { return b.asesmen; });
 }
 
-function terbuka_(ases, kelas, absen, buka, hariIni) {
-  if (!ases.tutup || hariIni <= ases.tutup) return true;
+function terbuka_(ases, kelas, absen, buka) {
+  var t = sekarang_();
+  // Tertutup tepat pada menit batas (sama dengan hitung mundur di layar siswa).
+  if (!ases.tutup || t < ases.tutup) return true;
   return buka.some(function (b) {
-    return b.asesmen === ases.id && b.kelas === kelas && b.absen === absen && (!b.sampai || hariIni <= b.sampai);
+    return b.asesmen === ases.id && b.kelas === kelas && b.absen === absen && (!b.sampai || t < b.sampai);
   });
 }
 
@@ -316,7 +334,7 @@ function statusSiswa_(ases, kelas, absen, nilaiAsli, subs, K, buka, hariIni) {
   else if (last && last.status === 'MENUNGGU') res.kode = 'MENUNGGU';
   else if (last && last.status === 'DITOLAK') res.kode = 'DITOLAK';
   else if (last && last.status === 'DRAF') res.kode = 'DRAF';
-  else res.kode = terbuka_(ases, kelas, absen, buka, hariIni) ? 'REMIDI' : 'DITUTUP';
+  else res.kode = terbuka_(ases, kelas, absen, buka) ? 'REMIDI' : 'DITUTUP';
   return res;
 }
 
@@ -408,7 +426,7 @@ function apiBeranda(d, tok) {
     }
     list.push(item);
   });
-  return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU };
+  return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU, waktuServer: Date.now() };
 }
 
 function cekBolehKerjakan_(me, asesId) {
@@ -453,7 +471,7 @@ function apiAmbilSoal(d, tok) {
   if (x.status.kode !== 'REMIDI') throw new Error('Asesmen ini tidak sedang bisa dikerjakan.');
   var soal = soalAsesmen_(d.asesmen, false);
   if (!soal.length) throw new Error('Soal remidi untuk asesmen ini belum tersedia. Tunggu info dari guru ya.');
-  return { asesmen: { id: x.ases.id, nama: x.ases.nama, tutup: x.ases.tutup }, percobaanKe: x.status.percobaan + 1, soal: soal };
+  return { asesmen: { id: x.ases.id, nama: x.ases.nama, tutup: x.ases.tutup }, percobaanKe: x.status.percobaan + 1, soal: soal, waktuServer: Date.now() };
 }
 
 function apiKirimJawaban(d, tok) {
@@ -606,7 +624,7 @@ function apiAdminData(d, tok) {
   ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) { setPublik[k] = c[k] || ''; });
   return {
     pengaturan: setPublik, kktp: c.KKTP_NUM, kelas: c.KELAS_LIST, asesmen: asesmen_(), jumlahSoal: jumlahSoal,
-    pengumpulan: kumpul, rekap: rekap_(), bukaKhusus: bukaKhusus_(), hariIni: today_(),
+    pengumpulan: kumpul, rekap: rekap_(), bukaKhusus: bukaKhusus_(), hariIni: today_(), sekarang: sekarang_(),
     spreadsheetUrl: ss_().getUrl()
   };
 }
@@ -647,7 +665,7 @@ function apiAdminSimpanTanggal(d, tok) {
     var v = sh.getDataRange().getValues();
     for (var i = 1; i < v.length; i++) {
       var id = String(v[i][0]).trim();
-      if (peta.hasOwnProperty(id)) sh.getRange(i + 1, 5).setNumberFormat('@').setValue(peta[id] || '');
+      if (peta.hasOwnProperty(id)) sh.getRange(i + 1, 5).setNumberFormat('@').setValue(batas_(peta[id]));
     }
   });
   return { ok: true };
@@ -749,7 +767,7 @@ function apiAdminBukaKhusus(d, tok) {
   lock_(function () {
     var sh = sheet_(SH.buka);
     var row = sh.getLastRow() + 1;
-    sh.getRange(row, 1, 1, 5).setNumberFormat('@').setValues([[d.asesmen, norm_(d.kelas), String(d.absen), d.sampai || '', d.catatan || '']]);
+    sh.getRange(row, 1, 1, 5).setNumberFormat('@').setValues([[d.asesmen, norm_(d.kelas), String(d.absen), batas_(d.sampai), d.catatan || '']]);
   });
   return { ok: true };
 }

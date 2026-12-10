@@ -1,7 +1,7 @@
 /* Halaman admin — Portal Remidi */
 (function () {
   'use strict';
-  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, tglIndo } = window.U;
+  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, tglIndo, tglJam } = window.U;
   const view = $('#view');
   const KEY = 'remidi_admin';
 
@@ -316,16 +316,16 @@
       ${jen.map(j => `
         <h2 class="mt">Kelas ${esc(j)}</h2>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>Asesmen</th><th>Jumlah soal</th><th>Tanggal tutup</th><th></th></tr></thead>
+          <thead><tr><th>Asesmen</th><th>Jumlah soal</th><th>Batas akhir (tanggal &amp; jam WIB)</th><th></th></tr></thead>
           <tbody>${d.asesmen.filter(a => a.jenjang === j).map(a => `<tr>
             <td><b>${esc(a.nama)}</b><div class="tiny">${esc(a.id)}</div></td>
             <td class="num">${d.jumlahSoal[a.id] || 0}</td>
-            <td><input type="date" class="input" style="max-width:180px;padding:7px 10px" data-tgl="${a.id}" value="${esc(a.tutup)}">
-              ${a.tutup && a.tutup < d.hariIni ? '<div class="tiny" style="color:var(--merah)">Sudah lewat</div>' : ''}</td>
+            <td><input type="datetime-local" class="input" style="max-width:230px;padding:7px 10px" data-tgl="${a.id}" value="${esc((a.tutup || '').replace(' ', 'T'))}" aria-label="Batas akhir ${esc(a.nama)}">
+              ${a.tutup && a.tutup <= (d.sekarang || d.hariIni) ? '<div class="tiny" style="color:var(--danger)">Sudah lewat</div>' : ''}</td>
             <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-edit="${a.id}">Kelola soal</button></td></tr>`).join('')}
           </tbody></table></div>`).join('')}
-      <div class="row mt"><button class="btn btn-primary" id="simpanTgl">Simpan tanggal tutup</button>
-        <span class="small muted">Kosongkan tanggal jika remidi dibuka tanpa batas. Remidi masih bisa dikerjakan sampai akhir tanggal tutup.</span></div>
+      <div class="row mt"><button class="btn btn-primary" id="simpanTgl">Simpan batas akhir</button>
+        <span class="small muted">Isi tanggal dan jam (WIB). Siswa melihat hitung mundur sampai batas ini. Kosongkan jika remidi dibuka tanpa batas.</span></div>
 
       <h2 class="mt-l">Buka khusus</h2>
       <p class="small muted" style="margin-top:-6px">Untuk siswa tertentu yang perlu mengerjakan setelah tanggal tutup.</p>
@@ -334,7 +334,7 @@
           <select class="input" id="bkA">${optAses('', false)}</select>
           <select class="input" id="bkK">${A.data.kelas.map(k => `<option>${esc(k)}</option>`).join('')}</select>
           <input class="input" id="bkN" type="number" min="1" max="60" placeholder="No. absen" style="max-width:120px">
-          <input class="input" id="bkS" type="date" title="Sampai tanggal (kosong = tanpa batas)" style="max-width:170px">
+          <input class="input" id="bkS" type="datetime-local" title="Sampai tanggal dan jam (kosong = tanpa batas)" aria-label="Sampai tanggal dan jam" style="max-width:230px">
           <input class="input" id="bkC" placeholder="Catatan (opsional)">
           <button class="btn btn-accent btn-sm" id="bkAdd">Tambah</button>
         </div>
@@ -342,14 +342,14 @@
       ${d.bukaKhusus.length ? `<div class="table-wrap mt"><table class="tbl">
         <thead><tr><th>Asesmen</th><th>Kelas</th><th>Abs</th><th>Sampai</th><th>Catatan</th><th></th></tr></thead>
         <tbody>${d.bukaKhusus.map(b => `<tr><td>${esc(asesNama(b.asesmen))}</td><td>${esc(b.kelas)}</td><td class="num">${b.absen}</td>
-          <td>${b.sampai ? tglIndo(b.sampai) : 'Tanpa batas'}</td><td>${esc(b.catatan)}</td>
+          <td>${b.sampai ? tglJam(b.sampai) : 'Tanpa batas'}</td><td>${esc(b.catatan)}</td>
           <td style="text-align:right"><button class="btn btn-danger btn-sm" data-hapus="${b.row}">Hapus</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
 
     $('#simpanTgl').onclick = async (e) => {
       const tanggal = {};
       $$('[data-tgl]').forEach(i => tanggal[i.dataset.tgl] = i.value);
       setBusy(e.currentTarget, true, 'Menyimpan...');
-      try { await api('adminSimpanTanggal', { tanggal }, A.token); toast('Tanggal tutup tersimpan.'); await muat(true); }
+      try { await api('adminSimpanTanggal', { tanggal }, A.token); toast('Batas akhir tersimpan.'); await muat(true); }
       catch (er) { gagal(er); setBusy(e.currentTarget, false); }
     };
     $$('[data-edit]').forEach(b => b.onclick = () => editorSoal(b.dataset.edit));
