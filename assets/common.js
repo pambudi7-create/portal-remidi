@@ -101,7 +101,7 @@
           <button class="btn btn-ghost btn-sm" data-x>Tutup</button>
         </div>
       </div>
-      <div class="viewer-body"><img alt="Pratinjau foto"></div>`;
+      <div class="viewer-body"><img alt="Pratinjau foto" referrerpolicy="no-referrer"></div>`;
     $('img', v).src = src;
     $('[data-x]', v).onclick = () => v.remove();
     $('[data-z]', v).onclick = (e) => {

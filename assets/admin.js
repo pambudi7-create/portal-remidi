@@ -301,25 +301,46 @@
     return A.soalCache[asesId];
   }
 
-  /** Ambil satu foto (disimpan di cache; permintaan yang sama tidak diulang). */
-  function fotoUrl(id, fileId) {
-    if (A.fotoCache[fileId]) return A.fotoCache[fileId];
-    const janji = api('adminFoto', { id, fileId }, A.token).then(r => {
+  // Foto diambil LANGSUNG dari server gambar Google Drive (folder dibagikan "siapa saja yang punya link: Pelihat").
+  // Jika gagal (misal akses folder ditutup), otomatis kembali lewat Apps Script.
+  const LEBAR_FOTO = 1600;
+  const fotoLangsung = fileId => `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w${LEBAR_FOTO}`;
+  let gagalLangsung = 0; // 3x gagal berturut-turut -> sesi ini pakai Apps Script saja
+
+  function muatGambar(url, batasMs) {
+    return new Promise((ok, no) => {
+      const img = new Image();
+      const t = setTimeout(() => { img.src = ''; no(new Error('Waktu habis')); }, batasMs);
+      img.onload = () => { clearTimeout(t); img.naturalWidth > 1 ? ok(url) : no(new Error('Gambar kosong')); };
+      img.onerror = () => { clearTimeout(t); no(new Error('Gagal memuat')); };
+      img.referrerPolicy = 'no-referrer';
+      img.src = url;
+    });
+  }
+  function fotoLewatScript(id, fileId) {
+    return api('adminFoto', { id, fileId }, A.token).then(r => {
       const bin = atob(r.base64); const arr = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
       return URL.createObjectURL(new Blob([arr], { type: r.mime }));
     });
+  }
+  /** Ambil satu foto (disimpan di cache; permintaan yang sama tidak diulang). */
+  function fotoUrl(id, fileId) {
+    if (A.fotoCache[fileId]) return A.fotoCache[fileId];
+    const janji = (gagalLangsung >= 3 ? Promise.reject(new Error('lewati')) : muatGambar(fotoLangsung(fileId), 15000))
+      .then(url => { gagalLangsung = 0; return url; })
+      .catch(e => { if (e.message !== 'lewati') gagalLangsung++; return fotoLewatScript(id, fileId); });
     A.fotoCache[fileId] = janji;
     janji.catch(() => { delete A.fotoCache[fileId]; });
     return janji;
   }
   const idFoto = u => (String(u).match(/[-\w]{25,}/) || [])[0];
-  /** Muat foto siswa berikutnya di belakang layar (maks 2 permintaan bersamaan). */
-  function siapkanFoto(p) {
-    if (!p || !p.foto || !p.foto.length) return;
-    const antre = p.foto.map(idFoto).filter(Boolean);
-    const jalan = async () => { while (antre.length) { try { await fotoUrl(p.id, antre.shift()); } catch (e) { } } };
-    jalan(); jalan();
+  /** Muat foto beberapa siswa berikutnya di belakang layar. */
+  function siapkanFoto(daftar) {
+    const antre = [];
+    (daftar || []).forEach(p => { if (p && p.foto) p.foto.map(idFoto).filter(Boolean).forEach(f => antre.push([p.id, f])); });
+    const jalan = async () => { while (antre.length) { const [pid, f] = antre.shift(); try { await fotoUrl(pid, f); } catch (e) { } } };
+    for (let i = 0; i < 4; i++) jalan();
   }
 
   async function detail(id, urutan) {
@@ -387,14 +408,15 @@
       try {
         const url = await fotoUrl(p.id, idFoto(u));
         if (!slot.isConnected) return;
-        slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}" loading="lazy" decoding="async">`;
+        slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}" decoding="async" referrerpolicy="no-referrer">`;
         $('img', slot).onclick = () => viewer(url, `${p.nama} · foto ${i + 1}`);
       } catch (e) {
         if (slot.isConnected) slot.innerHTML = `<div class="small muted" style="padding:16px">Gagal memuat. <a href="${esc(u)}" target="_blank" rel="noopener">Buka di Drive</a></div>`;
       }
     })).then(() => {
-      const next = A.data.pengumpulan.find(x => x.id === urutan[idx + 1]);
-      if (m.isConnected) siapkanFoto(next);
+      // siapkan foto 3 siswa berikutnya dalam urutan
+      const berikut = urutan.slice(idx + 1, idx + 4).map(x => A.data.pengumpulan.find(y => y.id === x));
+      if (m.isConnected) siapkanFoto(berikut);
     });
 
     if (bisaVerif) {
