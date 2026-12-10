@@ -224,7 +224,7 @@
     TUNTAS: { cls: 'is-ok', badge: 'b-ok', label: 'Lulus' },
     TUNTAS_REMIDI: { cls: 'is-ok', badge: 'b-ok', label: 'Lulus' },
     REMIDI: { cls: 'is-remidi', badge: 'b-remidi', label: 'Remidi' },
-    MENUNGGU: { cls: 'is-tunggu', badge: 'b-tunggu', label: 'Menunggu verifikasi' },
+    MENUNGGU: { cls: 'is-tunggu', badge: 'b-tunggu', label: 'Menunggu dikoreksi' },
     DITOLAK: { cls: 'is-tolak', badge: 'b-tolak', label: 'Foto perlu diunggah ulang' },
     DRAF: { cls: 'is-tunggu', badge: 'b-tunggu', label: 'Belum selesai dikirim' },
     DITUTUP: { cls: '', badge: 'b-tutup', label: 'Ditutup' }
@@ -265,7 +265,7 @@
       let note = '';
       if (a.status === 'DITOLAK' && a.catatan) note = `<p class="row-note is-err">Catatan guru: ${esc(a.catatan)}</p>`;
       if (a.status === 'TUNTAS' || a.status === 'TUNTAS_REMIDI') note = `<p class="row-note is-ok">Kamu tuntas (Lulus). Nilai akan dibagikan saat pembagian rapor.</p>`;
-      if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang memeriksa foto pekerjaanmu.</p>`;
+      if (a.status === 'MENUNGGU') note = `<p class="row-note">Jawabanmu sudah mencapai batas tuntas. Guru sedang mengoreksi foto pekerjaanmu.</p>`;
       if (a.status === 'DITUTUP') note = `<p class="row-note">Waktu remidi sudah ditutup. Kalau perlu dibuka kembali,
         <a href="${waLink(`Halo Pak Puguh, saya ${d.siswa.nama}, kelas ${d.siswa.kelas} no. absen ${d.siswa.absen}. Waktu remidi ${a.nama} sudah ditutup. Bolehkah dibuka kembali? Terima kasih.`)}" target="_blank" rel="noopener">tanya Pak Puguh</a>.</p>`;
       if (a.status === 'REMIDI' && a.tutup && !isNaN(batasMs(a.tutup))) note += `
@@ -297,7 +297,7 @@
           <li>Kerjakan setiap soal di <b>buku tulis</b> dengan cara lengkap dan rapi. Tulis nama, kelas, dan nama asesmen di bagian atas.</li>
           <li>Pilih jawaban yang sesuai hasil hitunganmu di aplikasi.</li>
           <li>Foto pekerjaan di buku (boleh lebih dari satu foto), pastikan jelas dan terbaca, lalu kirim.</li>
-          <li>Jika nilaimu sudah di atas KKTP, guru akan memeriksa fotomu. Jika belum, kamu boleh mencoba lagi.</li>
+          <li>Jika nilaimu sudah di atas KKTP, guru akan mengoreksi fotomu. Jika belum, kamu boleh mencoba lagi.</li>
         </ol>
       </details>`;
     hitungMundur((d.waktuServer || Date.now()) - Date.now(), () => {
@@ -573,7 +573,7 @@
         <div class="result-icon">${ICON.check}</div>
         <p class="eyebrow">${esc(a.nama)}</p>
         <h1>Kamu lulus remidi</h1>
-        <p class="lead">Nilaimu sudah di atas KKTP. Guru akan memeriksa foto pekerjaanmu. Statusnya bisa dilihat di beranda.</p>
+        <p class="lead">Nilaimu sudah di atas KKTP. Guru akan mengoreksi foto pekerjaanmu. Statusnya bisa dilihat di beranda.</p>
         <button class="btn btn-primary btn-lg" id="home">Kembali ke beranda</button>
       </section>` : `
       <section class="result no" aria-live="polite">

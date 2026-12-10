@@ -601,7 +601,7 @@ function rekap_() {
 }
 
 var LABEL_STATUS = {
-  TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Verifikasi',
+  TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Dikoreksi',
   DITOLAK: 'Foto Ditolak', DRAF: 'Sedang Mengunggah', REMIDI: 'Belum Tuntas', DITUTUP: 'Belum Tuntas (Ditutup)'
 };
 
@@ -645,7 +645,7 @@ function apiAdminVerifikasi(d, tok) {
   admin_(tok);
   var k = cariKumpul_(d.id);
   if (k.status !== 'MENUNGGU' && k.status !== 'DISETUJUI' && k.status !== 'DITOLAK') {
-    throw new Error('Pengumpulan ini belum bisa diverifikasi (status: ' + k.status + ').');
+    throw new Error('Pengumpulan ini belum bisa dikoreksi (status: ' + k.status + ').');
   }
   var st = d.setuju ? 'DISETUJUI' : 'DITOLAK';
   if (!d.setuju && !String(d.catatan || '').trim()) throw new Error('Tulis alasan penolakan agar siswa tahu apa yang harus diperbaiki.');
@@ -686,7 +686,7 @@ function apiAdminVerifikasiBatch(d, tok) {
       var i = peta[String(it.id)];
       if (i === undefined) { gagal.push({ id: it.id, pesan: 'Data pengumpulan tidak ditemukan.' }); return; }
       var st = String(blok[i][0]);
-      if (['MENUNGGU', 'DISETUJUI', 'DITOLAK'].indexOf(st) < 0) { gagal.push({ id: it.id, pesan: 'Belum bisa diverifikasi (status: ' + st + ').' }); return; }
+      if (['MENUNGGU', 'DISETUJUI', 'DITOLAK'].indexOf(st) < 0) { gagal.push({ id: it.id, pesan: 'Belum bisa dikoreksi (status: ' + st + ').' }); return; }
       var catatan = String(it.catatan || '');
       if (!it.setuju && !catatan.trim()) { gagal.push({ id: it.id, pesan: 'Alasan penolakan kosong.' }); return; }
       var baru = it.setuju ? 'DISETUJUI' : 'DITOLAK';

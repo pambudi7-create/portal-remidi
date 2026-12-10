@@ -16,7 +16,7 @@
   };
 
   const LABEL = {
-    TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Verifikasi', DITOLAK: 'Foto Ditolak',
+    TUNTAS: 'Tuntas', TUNTAS_REMIDI: 'Tuntas (Remidi)', MENUNGGU: 'Menunggu Dikoreksi', DITOLAK: 'Foto Ditolak',
     DRAF: 'Sedang Mengunggah', REMIDI: 'Belum Tuntas', DITUTUP: 'Belum Tuntas (Ditutup)',
     DISETUJUI: 'Disetujui', BELUM_TUNTAS: 'Belum Tuntas'
   };
@@ -87,7 +87,7 @@
     // hapus dari antrean hanya yang terkirim dan belum diubah lagi selama pengiriman
     items.forEach(it => { const kini = Q.isi[it.id]; if (kini && kini.t === it.t) delete Q.isi[it.id]; });
     simpanQ(); Q.gagal = 0; Q.jalan = false;
-    if (r.gagal && r.gagal.length) toast(`${r.gagal.length} verifikasi tidak bisa disimpan: ${r.gagal[0].pesan}`, true);
+    if (r.gagal && r.gagal.length) toast(`${r.gagal.length} koreksi tidak bisa disimpan: ${r.gagal[0].pesan}`, true);
     statusQ();
     if (jumlahQ()) jadwalQ(); else segarkanDiam();
   }
@@ -128,7 +128,7 @@
 
   $('#btnLogout').onclick = async () => {
     if (jumlahQ()) {
-      const ok = await confirmBox({ title: 'Ada verifikasi belum terkirim', body: `${jumlahQ()} keputusan masih tersimpan di perangkat ini dan akan dikirim saat Bapak/Ibu masuk lagi di perangkat yang sama. Tetap keluar?`, ok: 'Keluar' });
+      const ok = await confirmBox({ title: 'Ada koreksi belum terkirim', body: `${jumlahQ()} keputusan masih tersimpan di perangkat ini dan akan dikirim saat Bapak/Ibu masuk lagi di perangkat yang sama. Tetap keluar?`, ok: 'Keluar' });
       if (!ok) return;
     }
     clearTimeout(Q.timer); Q.timer = null;
@@ -146,7 +146,7 @@
         <header class="page-head">
           <p class="eyebrow">Khusus guru</p>
           <h1>Masuk admin</h1>
-          <p class="lead">Kelola soal, verifikasi foto, dan rekap nilai remidi.</p>
+          <p class="lead">Kelola soal, koreksi foto, dan rekap nilai remidi.</p>
         </header>
         <form class="form" id="f">
           <div class="field"><label class="lbl" for="s">Sandi admin</label>
@@ -182,7 +182,7 @@
   // KERANGKA TAB
   // ------------------------------------------------------------
   const TABS = [
-    ['verif', 'Verifikasi'], ['rekap', 'Rekap & Ekspor'], ['soal', 'Soal & Jadwal'],
+    ['verif', 'Koreksi'], ['rekap', 'Rekap & Ekspor'], ['soal', 'Soal & Jadwal'],
     ['nilai', 'Impor Nilai'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
   ];
   function render() {
@@ -277,7 +277,7 @@
     body.innerHTML = `
       <div class="filters">
         <select class="input" id="fs">
-          ${[['MENUNGGU', 'Menunggu verifikasi'], ['DISETUJUI', 'Disetujui'], ['DITOLAK', 'Ditolak'], ['BELUM_TUNTAS', 'Belum tuntas'], ['DRAF', 'Sedang mengunggah'], ['', 'Semua status']]
+          ${[['MENUNGGU', 'Menunggu dikoreksi'], ['DISETUJUI', 'Disetujui'], ['DITOLAK', 'Ditolak'], ['BELUM_TUNTAS', 'Belum tuntas'], ['DRAF', 'Sedang mengunggah'], ['', 'Semua status']]
             .map(([v, l]) => `<option value="${v}" ${f.vStatus === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
         <select class="input" id="fa">${optAses(f.vAses, true, f.vKelas)}</select>
@@ -359,8 +359,8 @@
             <button class="btn btn-danger grow" id="tolak">Tolak, minta foto ulang</button>
             <button class="btn btn-ok grow" id="setuju">Setujui (nilai akhir ${A.data.kktp})</button>
           </div>
-          ${p.verif ? `<div class="tiny mt">Terakhir diverifikasi ${esc(p.verif)}</div>` : ''}` :
-          `<div class="notice mt">${p.status === 'BELUM_TUNTAS' ? 'Nilai PG di bawah KKTP, jadi siswa mengulang. Tidak perlu diverifikasi.' : 'Siswa belum menyelesaikan pengiriman foto.'}</div>`}
+          ${p.verif ? `<div class="tiny mt">Terakhir dikoreksi ${esc(p.verif)}</div>` : ''}` :
+          `<div class="notice mt">${p.status === 'BELUM_TUNTAS' ? 'Nilai PG di bawah KKTP, jadi siswa mengulang. Tidak perlu dikoreksi.' : 'Siswa belum menyelesaikan pengiriman foto.'}</div>`}
         </div>
       </div></div>`;
     document.body.appendChild(m);
@@ -427,7 +427,7 @@
     coba: { label: 'Sudah mencoba, belum tuntas', cek: r => ['REMIDI', 'DITUTUP'].includes(r.status) && r.percobaan > 0 },
     draf: { label: 'Sedang mengunggah foto', cek: r => r.status === 'DRAF' },
     tolak: { label: 'Foto ditolak', cek: r => r.status === 'DITOLAK' },
-    tunggu: { label: 'Menunggu verifikasi', cek: r => r.status === 'MENUNGGU' },
+    tunggu: { label: 'Menunggu dikoreksi', cek: r => r.status === 'MENUNGGU' },
     tuntas: { label: 'Tuntas', cek: r => ['TUNTAS', 'TUNTAS_REMIDI'].includes(r.status) }
   };
 
@@ -455,7 +455,7 @@
         ${kartu('coba', 'Sudah mencoba, belum tuntas')}
         ${kartu('draf', 'Sedang mengunggah')}
         ${kartu('tolak', 'Foto ditolak')}
-        ${kartu('tunggu', 'Menunggu verifikasi')}
+        ${kartu('tunggu', 'Menunggu dikoreksi')}
         ${kartu('tuntas', 'Tuntas')}
       </div>
       <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring.</p>
@@ -862,7 +862,7 @@
         </form>
       </div>
       <div class="card mt" style="max-width:640px">
-        <h2>Pengiriman verifikasi</h2>
+        <h2>Pengiriman koreksi</h2>
         <div class="field"><label class="lbl" for="jeda">Kirim otomatis setiap (detik)</label>
           <input class="input" id="jeda" type="number" min="3" max="60" value="${Math.round(jedaKirim() / 1000)}" style="max-width:140px">
           <div class="tiny">Keputusan Setuju/Tolak disimpan di perangkat ini dulu, lalu dikirim bersamaan setiap beberapa detik. Pengaturan ini berlaku untuk perangkat ini saja.</div></div>
@@ -880,7 +880,7 @@
     $('#bj').onclick = () => {
       const v = Math.min(60, Math.max(3, parseInt($('#jeda').value, 10) || 8));
       store.set('remidi_admin_jeda', v); $('#jeda').value = v;
-      toast(`Verifikasi dikirim otomatis setiap ${v} detik.`);
+      toast(`Koreksi dikirim otomatis setiap ${v} detik.`);
     };
     $('#fs').onsubmit = async (e) => {
       e.preventDefault();
