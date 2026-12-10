@@ -1,7 +1,7 @@
 /* Halaman siswa — Portal Remidi */
 (function () {
   'use strict';
-  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo, tglJam, batasMs, hitungMundur } = window.U;
+  const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo, tglJam, batasMs, hitungMundur, kompresFoto } = window.U;
   const view = $('#view');
   const KEY_SESI = 'remidi_sesi';
   const svg = (p, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -495,9 +495,12 @@
           f.status = 'naik'; render();
           btn.innerHTML = `<span class="spinner"></span><span>Mengirim foto ${i + 1} dari ${files.length}...</span>`;
           try {
-            const b64 = await fileToBase64(f.file);
+            btn.innerHTML = `<span class="spinner"></span><span>Menyiapkan foto ${i + 1} dari ${files.length}...</span>`;
+            const k = await kompresFoto(f.file);
+            btn.innerHTML = `<span class="spinner"></span><span>Mengirim foto ${i + 1} dari ${files.length}...</span>`;
+            const nama = k.kompres ? f.file.name.replace(/\.[^.]+$/, '') + '.jpg' : f.file.name;
             urut++;
-            await api('unggahFoto', { id: idKumpul, nama: f.file.name, mime: f.file.type || 'image/jpeg', base64: b64, urutan: urut }, S.sesi.token, 1);
+            await api('unggahFoto', { id: idKumpul, nama, mime: k.mime, base64: k.base64, urutan: urut }, S.sesi.token, 1);
             f.status = 'ok';
             urutMulai = urut;
           } catch (e) {

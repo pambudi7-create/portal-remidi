@@ -142,14 +142,25 @@
     return A.soalCache[asesId];
   }
 
-  async function fotoUrl(id, fileId) {
+  /** Ambil satu foto (disimpan di cache; permintaan yang sama tidak diulang). */
+  function fotoUrl(id, fileId) {
     if (A.fotoCache[fileId]) return A.fotoCache[fileId];
-    const r = await api('adminFoto', { id, fileId }, A.token);
-    const bin = atob(r.base64); const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([arr], { type: r.mime }));
-    A.fotoCache[fileId] = url;
-    return url;
+    const janji = api('adminFoto', { id, fileId }, A.token).then(r => {
+      const bin = atob(r.base64); const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return URL.createObjectURL(new Blob([arr], { type: r.mime }));
+    });
+    A.fotoCache[fileId] = janji;
+    janji.catch(() => { delete A.fotoCache[fileId]; });
+    return janji;
+  }
+  const idFoto = u => (String(u).match(/[-\w]{25,}/) || [])[0];
+  /** Muat foto siswa berikutnya di belakang layar (maks 2 permintaan bersamaan). */
+  function siapkanFoto(p) {
+    if (!p || !p.foto || !p.foto.length) return;
+    const antre = p.foto.map(idFoto).filter(Boolean);
+    const jalan = async () => { while (antre.length) { try { await fotoUrl(p.id, antre.shift()); } catch (e) { } } };
+    jalan(); jalan();
   }
 
   async function detail(id, urutan) {
@@ -208,21 +219,21 @@
       }).join('')}</div>`;
     }).catch(e => { $('#ans', m).innerHTML = `<div class="notice err">${esc(e.message)}</div>`; });
 
-    // foto satu per satu
-    (async () => {
-      for (let i = 0; i < p.foto.length; i++) {
-        const slot = $(`[data-slot="${i}"]`, m);
-        const fileId = (p.foto[i].match(/[-\w]{25,}/) || [])[0];
-        try {
-          const url = await fotoUrl(p.id, fileId);
-          if (!slot.isConnected) return;
-          slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}">`;
-          $('img', slot).onclick = () => viewer(url, `${p.nama} · foto ${i + 1}`);
-        } catch (e) {
-          if (slot.isConnected) slot.innerHTML = `<div class="small muted" style="padding:16px">Gagal memuat. <a href="${esc(p.foto[i])}" target="_blank" rel="noopener">Buka di Drive</a></div>`;
-        }
+    // semua foto dimuat bersamaan, lalu foto siswa berikutnya disiapkan di belakang layar
+    Promise.allSettled(p.foto.map(async (u, i) => {
+      const slot = $(`[data-slot="${i}"]`, m);
+      try {
+        const url = await fotoUrl(p.id, idFoto(u));
+        if (!slot.isConnected) return;
+        slot.innerHTML = `<img src="${url}" alt="Foto ${i + 1}">`;
+        $('img', slot).onclick = () => viewer(url, `${p.nama} · foto ${i + 1}`);
+      } catch (e) {
+        if (slot.isConnected) slot.innerHTML = `<div class="small muted" style="padding:16px">Gagal memuat. <a href="${esc(u)}" target="_blank" rel="noopener">Buka di Drive</a></div>`;
       }
-    })();
+    })).then(() => {
+      const next = A.data.pengumpulan.find(x => x.id === urutan[idx + 1]);
+      if (m.isConnected) siapkanFoto(next);
+    });
 
     if (bisaVerif) {
       const aksi = async (setuju, btn) => {

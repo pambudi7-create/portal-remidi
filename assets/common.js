@@ -140,6 +140,39 @@
     });
   }
 
+  /**
+   * Perkecil foto pekerjaan sebelum diunggah: sisi terpanjang maks `maks` px, JPEG.
+   * Foto HP 2–3 MB menjadi sekitar 250–400 KB, tulisan tetap terbaca.
+   * Jika gagal (format tidak didukung) atau hasilnya tidak lebih kecil, file asli yang dipakai.
+   */
+  async function kompresFoto(file, maks = 1600, mutu = 0.8) {
+    const asli = async () => ({ base64: await fileToBase64(file), mime: file.type || 'image/jpeg', size: file.size, kompres: false });
+    if (!/^image\/(jpe?g|png|webp|heic|heif)$/i.test(file.type || '') && file.type) return asli();
+    try {
+      const img = await new Promise((ok, no) => {
+        const im = new Image();
+        im.onload = () => ok(im);
+        im.onerror = () => no(new Error('decode'));
+        im.src = URL.createObjectURL(file);
+      });
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const skala = Math.min(1, maks / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.round(w * skala); c.height = Math.round(h * skala);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      const dataUrl = c.toDataURL('image/jpeg', mutu);
+      const base64 = dataUrl.split(',')[1];
+      const size = Math.round(base64.length * 3 / 4);
+      if (!base64 || size >= file.size) return asli();
+      return { base64, mime: 'image/jpeg', size, kompres: true };
+    } catch (e) {
+      return asli();
+    }
+  }
+
   function ukuran(bytes) {
     if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
     return (bytes / 1024 / 1024).toFixed(1) + ' MB';
@@ -198,5 +231,5 @@
     cdTimer = setInterval(tick, 1000);
   }
 
-  window.U = { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, ukuran, tglIndo, tglJam, batasMs, sisaWaktu, hitungMundur };
+  window.U = { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, kompresFoto, ukuran, tglIndo, tglJam, batasMs, sisaWaktu, hitungMundur };
 })();
