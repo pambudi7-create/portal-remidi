@@ -135,7 +135,7 @@
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(',')[1]);
-      r.onerror = () => reject(new Error('Gagal membaca file.'));
+      r.onerror = () => reject(new Error('Foto tidak bisa dibaca. Hapus foto yang gagal (×), lalu pilih ulang dari Galeri atau foto langsung dengan kamera.'));
       r.readAsDataURL(file);
     });
   }

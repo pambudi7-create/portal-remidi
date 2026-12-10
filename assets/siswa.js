@@ -444,7 +444,7 @@
       <label class="check"><input type="checkbox" id="yakin"><span>Saya sudah memeriksa setiap foto. Tulisan saya <b>jelas dan bisa dibaca</b>.</span></label>
       <p id="sendErr" class="field-error" role="alert" hidden></p>
       <button class="btn btn-accent btn-block btn-lg" id="kirim" disabled>Kirim</button>
-      <p class="hint center">Foto dikirim dalam ukuran asli. Pastikan koneksi internet stabil.</p>`;
+      <p class="hint center">Foto otomatis diperkecil sebelum dikirim. Pastikan koneksi internet stabil.</p>`;
 
     $('#back').onclick = async () => {
       if (mengirim) return;
@@ -483,12 +483,25 @@
       $('#kirim').disabled = mengirim || !$('#yakin').checked || (!adaBaru && !urutMulai && !files.length);
     };
 
-    $('#fileIn').onchange = (e) => {
-      Array.from(e.target.files || []).forEach(file => {
-        if (!/^image\//.test(file.type) && !/\.(jpe?g|png|heic|heif|webp)$/i.test(file.name)) { toast('File ' + file.name + ' bukan gambar.', true); return; }
-        files.push({ file, url: URL.createObjectURL(file), status: 'siap' });
-      });
+    $('#fileIn').onchange = async (e) => {
+      const pilihan = Array.from(e.target.files || []);
       e.target.value = '';
+      for (const file of pilihan) {
+        if (!/^image\//.test(file.type) && !/\.(jpe?g|png|heic|heif|webp)$/i.test(file.name)) { toast('File ' + file.name + ' bukan gambar.', true); continue; }
+        let salinan;
+        try {
+          // Salin isi foto ke memori saat itu juga. Di sebagian HP Android, file dari galeri/kamera
+          // tidak bisa dibaca lagi beberapa saat kemudian ("Gagal membaca file").
+          const buf = await file.arrayBuffer();
+          salinan = new File([buf], file.name || 'foto.jpg', { type: file.type || 'image/jpeg' });
+        } catch (er) {
+          toast('Foto tidak bisa dibuka. Foto langsung dengan kamera, atau pilih dari Galeri (bukan dari Google Foto/Drive).', true);
+          continue;
+        }
+        const f = { file: salinan, url: URL.createObjectURL(salinan), status: 'siap' };
+        f.siap = kompresFoto(salinan).catch(() => null); // perkecil sejak dipilih
+        files.push(f);
+      }
       render();
     };
     $('#yakin').onchange = render;
@@ -521,7 +534,7 @@
           btn.innerHTML = `<span class="spinner"></span><span>Mengirim foto ${i + 1} dari ${files.length}...</span>`;
           try {
             btn.innerHTML = `<span class="spinner"></span><span>Menyiapkan foto ${i + 1} dari ${files.length}...</span>`;
-            const k = await kompresFoto(f.file);
+            const k = (await f.siap) || await kompresFoto(f.file);
             btn.innerHTML = `<span class="spinner"></span><span>Mengirim foto ${i + 1} dari ${files.length}...</span>`;
             const nama = k.kompres ? f.file.name.replace(/\.[^.]+$/, '') + '.jpg' : f.file.name;
             urut++;
