@@ -497,3 +497,9 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .wa-kode { max-width: 140px; text-align: center; font-size: 22px; letter-spacing: .35em; font-weight: 700; }
 .wa-line { margin: -6px 0 18px; }
 .wa-ok { color: var(--success); font-weight: 700; }
+
+/* Tab Pengaturan: dua kolom di layar lebar, satu kolom di HP/tablet */
+.set-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.set-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.set-col > .card { margin: 0; }
+@media (max-width: 960px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }

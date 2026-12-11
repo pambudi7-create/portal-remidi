@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '39';
+  const VERSI = '40';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -1747,7 +1747,9 @@
   function tabSet() {
     const p = A.data.pengaturan;
     $('#tabBody').innerHTML = `
-      <div class="card" style="max-width:640px">
+      <div class="set-grid">
+      <div class="set-col">
+      <div class="card">
         <h2>Pengaturan aplikasi</h2>
         <form id="fs">
           <div class="field"><label class="lbl">Nama aplikasi</label><input class="input" name="NAMA_APLIKASI" value="${esc(p.NAMA_APLIKASI)}"></div>
@@ -1759,7 +1761,24 @@
           <button class="btn btn-primary" id="bs">Simpan pengaturan</button>
         </form>
       </div>
-      <div class="card mt" style="max-width:640px">
+      <div class="card">
+        <h2>Pengiriman koreksi</h2>
+        <div class="field"><label class="lbl" for="jeda">Kirim otomatis setiap (detik)</label>
+          <input class="input" id="jeda" type="number" min="3" max="60" value="${Math.round(jedaKirim() / 1000)}" style="max-width:140px">
+          <div class="tiny">Keputusan Setuju/Tolak disimpan di perangkat ini dulu, lalu dikirim bersamaan setiap beberapa detik. Pengaturan ini berlaku untuk perangkat ini saja.</div></div>
+        <button class="btn btn-ghost" id="bj" type="button">Simpan jeda</button>
+      </div>
+      <div class="card">
+        <h2>Ganti sandi admin</h2>
+        <form id="fp">
+          <div class="field"><label class="lbl">Sandi lama</label><input class="input" type="password" name="lama" required autocomplete="current-password"></div>
+          <div class="field"><label class="lbl">Sandi baru (min. 6 karakter)</label><input class="input" type="password" name="baru" required minlength="6" autocomplete="new-password"></div>
+          <button class="btn btn-ghost" id="bp">Ganti sandi</button>
+        </form>
+      </div>
+      </div>
+      <div class="set-col">
+      <div class="card">
         <h2>Isi pesan pengingat WA</h2>
         <p class="small muted" style="margin-top:-4px">Dipakai untuk semua pengingat di tab Rekap: tombol <b>Ingatkan</b>, <b>Gabung</b>, dan <b>Kirim otomatis</b>.</p>
         <div id="tpStatus" class="small" style="margin-bottom:10px"></div>
@@ -1794,7 +1813,7 @@ Semangat ya!</pre>
           <pre class="small" style="white-space:pre-wrap;margin:0;padding:10px 12px;border-radius:10px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit">${esc(TEMPLATE_BAWAAN)}</pre>
         </details>
       </div>
-      <div class="card mt" style="max-width:640px">
+      <div class="card">
         <h2>WhatsApp otomatis (Fonnte)</h2>
         <p class="small muted" style="margin-top:-4px">Dipakai tombol <b>Kirim otomatis</b> di tab Rekap. Token diambil dari dasbor fonnte.com → menu Device. Token disimpan tersembunyi di server, tidak di spreadsheet.</p>
         <div id="fnStatus" class="small muted" style="margin-bottom:12px">Memeriksa…</div>
@@ -1808,20 +1827,7 @@ Semangat ya!</pre>
           </div>
         </form>
       </div>
-      <div class="card mt" style="max-width:640px">
-        <h2>Pengiriman koreksi</h2>
-        <div class="field"><label class="lbl" for="jeda">Kirim otomatis setiap (detik)</label>
-          <input class="input" id="jeda" type="number" min="3" max="60" value="${Math.round(jedaKirim() / 1000)}" style="max-width:140px">
-          <div class="tiny">Keputusan Setuju/Tolak disimpan di perangkat ini dulu, lalu dikirim bersamaan setiap beberapa detik. Pengaturan ini berlaku untuk perangkat ini saja.</div></div>
-        <button class="btn btn-ghost" id="bj" type="button">Simpan jeda</button>
       </div>
-      <div class="card mt" style="max-width:640px">
-        <h2>Ganti sandi admin</h2>
-        <form id="fp">
-          <div class="field"><label class="lbl">Sandi lama</label><input class="input" type="password" name="lama" required autocomplete="current-password"></div>
-          <div class="field"><label class="lbl">Sandi baru (min. 6 karakter)</label><input class="input" type="password" name="baru" required minlength="6" autocomplete="new-password"></div>
-          <button class="btn btn-ghost" id="bp">Ganti sandi</button>
-        </form>
       </div>
       <p class="small muted mt">Link untuk siswa: <a href="${esc(location.href.replace(/admin\.html.*$/, ''))}" target="_blank" rel="noopener">${esc(location.href.replace(/admin\.html.*$/, ''))}</a></p>`;
     // ---- isi pesan pengingat ----
