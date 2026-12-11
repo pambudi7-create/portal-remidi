@@ -1,1 +1,7 @@
 .DS_Store
+
+# data pribadi siswa: jangan pernah ikut ke repo publik
+*.xlsx
+*.xls
+*.csv
+~$*
