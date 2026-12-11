@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '30';
+  const VERSI = '31';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -461,10 +461,11 @@
   function tabRekap() {
     const f = A.f;
     // Nomor WA siswa (dari SSO) dimuat di belakang layar untuk tombol "Ingatkan".
-    if (!A.wa && !A.waMuat) {
+    if (!A.wa && !A.waMuat && !A.waGagal) {
       A.waMuat = api('adminDaftarWA', {}, A.token)
-        .then(d => { A.wa = d; if (A.tab === 'rekap') tabRekap(); })
-        .catch(() => { }).finally(() => { A.waMuat = null; });
+        .then(d => { A.wa = d; A.waGagal = ''; if (A.tab === 'rekap') tabRekap(); })
+        .catch(e => { A.waGagal = e.message || 'Gagal memuat'; if (A.tab === 'rekap') tabRekap(); })
+        .finally(() => { A.waMuat = null; });
     }
     const waMap = {};
     (A.wa || []).forEach(s => { waMap[`${s.kelas}|${s.absen}`] = s; });
@@ -496,7 +497,7 @@
     };
     const tombolIngat = (r, i) => {
       if (GRUP.tuntas.cek(r) || GRUP.tunggu.cek(r)) return '<span class="tiny muted">–</span>';
-      if (!A.wa) return '<span class="tiny muted">memuat…</span>';
+      if (!A.wa) return A.waGagal ? '<span class="tiny" style="color:var(--danger)">Nomor gagal dimuat</span>' : '<span class="tiny muted">memuat nomor…</span>';
       const s = waMap[`${r.kelas}|${r.absen}`];
       if (!s || !s.wa62) return '<span class="tiny muted">Belum ada nomor</span>';
       const sudah = (store.get(KEY_INGAT, {}) || {})[`${r.kelas}|${r.absen}|${r.asesmenId}`];
@@ -528,20 +529,22 @@
         ${kartu('tunggu', 'Menunggu dikoreksi')}
         ${kartu('tuntas', 'Tuntas')}
       </div>
+      ${A.waGagal ? `<div class="notice err small" style="margin-bottom:12px">Nomor WhatsApp siswa gagal dimuat: ${esc(A.waGagal)} <button class="link-btn small" id="waUlang">Coba lagi</button></div>` : ''}
       <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring.</p>
       <div class="table-wrap"><table class="tbl">
-        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th><th>Ingatkan</th></tr></thead>
+        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Ingatkan via WA</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th></tr></thead>
         <tbody>${rows.length ? rows.map((r, i) => `<tr>
-          <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td><td>${esc(r.asesmen)}</td>
+          <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td>
+          <td style="white-space:nowrap">${tombolIngat(r, i)}</td><td>${esc(r.asesmen)}</td>
           <td class="num">${fmt(r.nilaiAsli)}</td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
-          <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td>
-          <td style="white-space:nowrap">${tombolIngat(r, i)}</td></tr>`).join('')
+          <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')
           : '<tr><td colspan="10" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
     const set = (k, v) => { f[k] = v; tabRekap(); };
     $('#rk').onchange = e => { f.rAses = cocokAses(f.rAses, e.target.value); set('rKelas', e.target.value); };
     $('#ra').onchange = e => set('rAses', e.target.value);
     $('#rs').onchange = e => set('rStat', e.target.value);
     $('#rn').onchange = e => set('rSiswa', e.target.value);
+    if ($('#waUlang')) $('#waUlang').onclick = () => { A.waGagal = ''; tabRekap(); };
     $$('[data-ingat]').forEach(b => b.onclick = () => {
       const r = rows[+b.dataset.ingat], s = waMap[`${r.kelas}|${r.absen}`];
       window.open(`https://wa.me/${s.wa62}?text=${encodeURIComponent(pesanIngat(r, s))}`, '_blank', 'noopener');
