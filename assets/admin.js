@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '34';
+  const VERSI = '35';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -590,7 +590,14 @@
       if (GRUP.belum.cek(r)) return { teks: `belum dikerjakan${ekor}`, tutup };
       if (GRUP.coba.cek(r)) return { teks: `nilai masih ${fmt(r.nilaiRemidi)}, belum mencapai ${A.data.kktp}, ayo coba lagi${ekor}`, tutup };
       if (GRUP.draf.cek(r)) return { teks: `foto pekerjaan belum selesai dikirim${ekor}`, tutup };
-      if (GRUP.tolak.cek(r)) return { teks: `foto perlu diunggah ulang, catatan Bapak ada di portal${ekor}`, tutup };
+      if (GRUP.tolak.cek(r)) {
+        const p = (A.data.pengumpulan || []).filter(x => x.asesmen === r.asesmenId && x.kelas === r.kelas && x.absen === r.absen && x.status === 'DITOLAK')
+          .sort((a, b) => a.waktu < b.waktu ? 1 : -1)[0];
+        const cat = p && p.catatan ? ` (catatan Bapak: "${p.catatan}")` : '';
+        return { teks: `foto pekerjaanmu ditolak, tolong unggah ulang foto yang jelas${cat}${ekor}`, tutup };
+      }
+      if (GRUP.tunggu.cek(r)) return { teks: 'pekerjaanmu sudah Bapak terima dan sedang dikoreksi, tunggu ya', tutup: true };
+      if (GRUP.tuntas.cek(r)) return { teks: 'sudah tuntas, selamat ya', tutup: true };
       return { teks: '', tutup };
     };
     /** Pesan pengingat untuk satu anak, berisi satu atau beberapa remidi. */
@@ -601,12 +608,13 @@
         const r = list[0];
         return `${halo}\nRemidi *${r.asesmen}* kamu: ${ketIngat(r).teks}.${buka}`;
       }
-      return `${halo}\nKamu masih punya ${list.length} remidi yang perlu diselesaikan:\n`
+      const semuaPerlu = list.every(perluIngat);
+      return `${halo}\n${semuaPerlu ? `Kamu masih punya ${list.length} remidi yang perlu diselesaikan:` : 'Ini kabar remidi kamu:'}\n`
         + list.map((r, i) => `${i + 1}. *${r.asesmen}*: ${ketIngat(r).teks}`).join('\n') + buka;
     };
     const kunciIngat = r => `${r.kelas}|${r.absen}|${r.asesmenId}`;
-    /** Semua remidi anak ini yang perlu diingatkan (tidak terpengaruh filter asesmen/status). */
-    const remidiAnak = r => A.data.rekap.filter(x => x.kelas === r.kelas && x.absen === r.absen && perluIngat(x));
+    /** Semua remidi anak ini, apa pun statusnya (tidak terpengaruh filter asesmen/status). */
+    const remidiAnak = r => A.data.rekap.filter(x => x.kelas === r.kelas && x.absen === r.absen);
     const catatIngat = list => {
       const log = store.get(KEY_INGAT, {}) || {};
       const t = new Date(), p2 = x => String(x).padStart(2, '0');
@@ -614,14 +622,16 @@
       store.set(KEY_INGAT, log);
     };
     const tombolIngat = (r, i) => {
-      if (!perluIngat(r)) return '<span class="tiny muted">–</span>';
       if (!A.wa) return A.waGagal ? '<span class="tiny" style="color:var(--danger)">Nomor gagal dimuat</span>' : '<span class="tiny muted">memuat nomor…</span>';
       const s = waMap[`${r.kelas}|${r.absen}`];
-      if (!s || !s.wa62) return '<span class="tiny muted">Belum ada nomor</span>';
+      if (!s) return '<span class="tiny muted">Tidak ada di SSO</span>';
+      if (!s.wa62) return `<span class="tiny muted">Belum ada nomor</span> <button class="btn btn-ghost btn-sm" data-isi="${i}">Isi nomor</button>`;
       const sudah = (store.get(KEY_INGAT, {}) || {})[kunciIngat(r)];
       const banyak = remidiAnak(r).length;
-      return `<button class="btn ${sudah ? 'btn-ghost' : 'btn-primary'} btn-sm" data-ingat="${i}" title="${esc(s.wa)}">${sudah ? 'Ingatkan lagi' : 'Ingatkan'}</button>`
-        + (banyak > 1 ? ` <button class="btn btn-accent btn-sm" data-gabung="${i}" title="Satu pesan untuk semua remidi anak ini">Semua remidi (${banyak})</button>` : '')
+      const perlu = perluIngat(r);
+      const label = perlu ? (sudah ? 'Ingatkan lagi' : 'Ingatkan') : (sudah ? 'Kirim pesan lagi' : 'Kirim pesan');
+      return `<button class="btn ${sudah || !perlu ? 'btn-ghost' : 'btn-primary'} btn-sm" data-ingat="${i}" title="${esc(s.wa)}">${label}</button>`
+        + (banyak > 1 ? ` <button class="btn btn-accent btn-sm" data-gabung="${i}" title="Satu pesan untuk beberapa remidi anak ini">Gabung (${banyak})</button>` : '')
         + (s.verif ? '' : '<div class="tiny muted">nomor belum terverifikasi</div>')
         + (sudah ? `<div class="tiny muted">terakhir ${esc(sudah)}</div>` : '');
     };
@@ -637,7 +647,7 @@
         <p class="small muted">${esc(r.kelas)} · No. ${r.absen} · ${esc(r.nama)} · WA ${esc(s.wa)}</p>
         <div class="field"><div class="lbl">Remidi yang diingatkan</div>
           ${list.map((x, i) => `<label class="row" style="gap:10px;align-items:flex-start;margin:8px 0;cursor:pointer">
-            <input type="checkbox" data-pilih="${i}" checked style="margin-top:4px">
+            <input type="checkbox" data-pilih="${i}" ${perluIngat(x) || list.every(y => !perluIngat(y)) ? 'checked' : ''} style="margin-top:4px">
             <span><b>${esc(x.asesmen)}</b> <span class="small muted">· ${esc(ketIngat(x).teks)}</span>${log[kunciIngat(x)] ? `<span class="tiny muted"> · terakhir diingatkan ${esc(log[kunciIngat(x)])}</span>` : ''}</span>
           </label>`).join('')}
         </div>
@@ -716,6 +726,10 @@
       tabRekap();
     });
     $$('[data-gabung]').forEach(b => b.onclick = () => dialogGabung(rows[+b.dataset.gabung]));
+    $$('[data-isi]').forEach(b => b.onclick = () => {
+      const r = rows[+b.dataset.isi], s = waMap[`${r.kelas}|${r.absen}`];
+      if (s) dialogNomor(s, () => tabRekap());
+    });
     $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
     if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
     $('#xls').onclick = () => ekspor(rows, f);
