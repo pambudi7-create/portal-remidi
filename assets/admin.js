@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '31';
+  const VERSI = '32';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -480,30 +480,96 @@
     const kartu = (k, label, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-stat="${k}" aria-pressed="${f.rStat === k}">
         <div class="v">${n(k)}</div><div class="l">${label}</div></button>`;
     const portal = location.href.replace(/admin\.html.*$/, '');
-    /** Pesan pengingat sesuai status siswa; '' bila tidak perlu diingatkan. */
-    const pesanIngat = (r, s) => {
-      const halo = `Halo ${s.panggilan || r.nama}, ini Pak Puguh.`;
+    /** Perlu diingatkan? (belum tuntas dan tidak sedang menunggu koreksi) */
+    const perluIngat = r => !GRUP.tuntas.cek(r) && !GRUP.tunggu.cek(r);
+    /** Keterangan satu remidi untuk pesan pengingat. */
+    const ketIngat = r => {
       const a = (A.data.asesmen || []).find(x => x.id === r.asesmenId) || {};
       const bk = (A.data.bukaKhusus || []).find(b => b.asesmen === r.asesmenId && b.kelas === r.kelas && b.absen === r.absen);
       const batas = (bk && bk.sampai) || a.tutup;
-      const ketBatas = batas ? ` Batasnya ${tglJam(batas)}.` : '';
-      const buka = `\n\nBuka ${portal} lalu masuk dengan password SSO-mu.`;
       const tutup = r.status === 'DITUTUP';
-      if (GRUP.belum.cek(r)) return `${halo}\nKamu belum mengerjakan *remidi ${r.asesmen}*.${tutup ? ' Waktunya sudah ditutup; kalau masih ingin mengerjakan, balas pesan ini ya.' : ketBatas + buka}`;
-      if (GRUP.coba.cek(r)) return `${halo}\nNilai *remidi ${r.asesmen}* kamu masih ${fmt(r.nilaiRemidi)}, belum mencapai ${A.data.kktp}. Ayo coba lagi.${tutup ? ' Waktunya sudah ditutup; balas pesan ini kalau ingin dibuka lagi.' : ketBatas + buka}`;
-      if (GRUP.draf.cek(r)) return `${halo}\nFoto pekerjaan *remidi ${r.asesmen}* kamu belum selesai dikirim. Tolong lanjutkan kirim fotonya.${ketBatas}${buka}`;
-      if (GRUP.tolak.cek(r)) return `${halo}\nFoto *remidi ${r.asesmen}* kamu perlu diunggah ulang. Catatan Bapak ada di portal.${ketBatas}${buka}`;
-      return `${halo}\n`;
+      const ekor = tutup ? ' (waktunya sudah ditutup, balas pesan ini kalau ingin dibuka lagi)' : batas ? ` (batas ${tglJam(batas)})` : '';
+      if (GRUP.belum.cek(r)) return { teks: `belum dikerjakan${ekor}`, tutup };
+      if (GRUP.coba.cek(r)) return { teks: `nilai masih ${fmt(r.nilaiRemidi)}, belum mencapai ${A.data.kktp}, ayo coba lagi${ekor}`, tutup };
+      if (GRUP.draf.cek(r)) return { teks: `foto pekerjaan belum selesai dikirim${ekor}`, tutup };
+      if (GRUP.tolak.cek(r)) return { teks: `foto perlu diunggah ulang, catatan Bapak ada di portal${ekor}`, tutup };
+      return { teks: '', tutup };
+    };
+    /** Pesan pengingat untuk satu anak, berisi satu atau beberapa remidi. */
+    const pesanIngat = (list, s) => {
+      const halo = `Halo ${s.panggilan || list[0].nama}, ini Pak Puguh.`;
+      const buka = list.some(r => !ketIngat(r).tutup) ? `\n\nBuka ${portal} lalu masuk dengan password SSO-mu.` : '';
+      if (list.length === 1) {
+        const r = list[0];
+        return `${halo}\nRemidi *${r.asesmen}* kamu: ${ketIngat(r).teks}.${buka}`;
+      }
+      return `${halo}\nKamu masih punya ${list.length} remidi yang perlu diselesaikan:\n`
+        + list.map((r, i) => `${i + 1}. *${r.asesmen}*: ${ketIngat(r).teks}`).join('\n') + buka;
+    };
+    const kunciIngat = r => `${r.kelas}|${r.absen}|${r.asesmenId}`;
+    /** Semua remidi anak ini yang perlu diingatkan (tidak terpengaruh filter asesmen/status). */
+    const remidiAnak = r => A.data.rekap.filter(x => x.kelas === r.kelas && x.absen === r.absen && perluIngat(x));
+    const catatIngat = list => {
+      const log = store.get(KEY_INGAT, {}) || {};
+      const t = new Date(), p2 = x => String(x).padStart(2, '0');
+      list.forEach(r => { log[kunciIngat(r)] = `${p2(t.getDate())}/${p2(t.getMonth() + 1)} ${p2(t.getHours())}.${p2(t.getMinutes())}`; });
+      store.set(KEY_INGAT, log);
     };
     const tombolIngat = (r, i) => {
-      if (GRUP.tuntas.cek(r) || GRUP.tunggu.cek(r)) return '<span class="tiny muted">–</span>';
+      if (!perluIngat(r)) return '<span class="tiny muted">–</span>';
       if (!A.wa) return A.waGagal ? '<span class="tiny" style="color:var(--danger)">Nomor gagal dimuat</span>' : '<span class="tiny muted">memuat nomor…</span>';
       const s = waMap[`${r.kelas}|${r.absen}`];
       if (!s || !s.wa62) return '<span class="tiny muted">Belum ada nomor</span>';
-      const sudah = (store.get(KEY_INGAT, {}) || {})[`${r.kelas}|${r.absen}|${r.asesmenId}`];
+      const sudah = (store.get(KEY_INGAT, {}) || {})[kunciIngat(r)];
+      const banyak = remidiAnak(r).length;
       return `<button class="btn ${sudah ? 'btn-ghost' : 'btn-primary'} btn-sm" data-ingat="${i}" title="${esc(s.wa)}">${sudah ? 'Ingatkan lagi' : 'Ingatkan'}</button>`
+        + (banyak > 1 ? ` <button class="btn btn-accent btn-sm" data-gabung="${i}" title="Satu pesan untuk semua remidi anak ini">Semua remidi (${banyak})</button>` : '')
         + (s.verif ? '' : '<div class="tiny muted">nomor belum terverifikasi</div>')
         + (sudah ? `<div class="tiny muted">terakhir ${esc(sudah)}</div>` : '');
+    };
+    /** Dialog: pilih remidi mana saja yang dimasukkan ke satu pesan. */
+    const dialogGabung = r => {
+      const s = waMap[`${r.kelas}|${r.absen}`];
+      const list = remidiAnak(r);
+      const log = store.get(KEY_INGAT, {}) || {};
+      const m = document.createElement('div');
+      m.className = 'modal';
+      m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="gbT">
+        <h2 id="gbT" style="margin-top:0">Ingatkan ${esc(s.panggilan || r.nama)}</h2>
+        <p class="small muted">${esc(r.kelas)} · No. ${r.absen} · ${esc(r.nama)} · WA ${esc(s.wa)}</p>
+        <div class="field"><div class="lbl">Remidi yang diingatkan</div>
+          ${list.map((x, i) => `<label class="row" style="gap:10px;align-items:flex-start;margin:8px 0;cursor:pointer">
+            <input type="checkbox" data-pilih="${i}" checked style="margin-top:4px">
+            <span><b>${esc(x.asesmen)}</b> <span class="small muted">· ${esc(ketIngat(x).teks)}</span>${log[kunciIngat(x)] ? `<span class="tiny muted"> · terakhir diingatkan ${esc(log[kunciIngat(x)])}</span>` : ''}</span>
+          </label>`).join('')}
+        </div>
+        <div class="field"><div class="lbl">Pratinjau pesan</div>
+          <pre class="small" id="gbPrev" style="white-space:pre-wrap;margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit"></pre></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <button class="btn btn-primary grow" id="gbKirim">Buka WhatsApp</button>
+          <button class="btn btn-ghost" data-close>Batal</button>
+        </div>
+      </div>`;
+      document.body.appendChild(m);
+      const tutup = () => m.remove();
+      $('[data-close]', m).onclick = tutup;
+      m.addEventListener('click', e => { if (e.target === m) tutup(); });
+      const pilihan = () => $$('[data-pilih]', m).filter(c => c.checked).map(c => list[+c.dataset.pilih]);
+      const segar = () => {
+        const pl = pilihan();
+        $('#gbPrev', m).textContent = pl.length ? pesanIngat(pl, s) : 'Pilih minimal satu remidi.';
+        $('#gbKirim', m).disabled = !pl.length;
+        $('#gbKirim', m).textContent = pl.length > 1 ? `Buka WhatsApp (${pl.length} remidi)` : 'Buka WhatsApp';
+      };
+      $$('[data-pilih]', m).forEach(c => c.onchange = segar);
+      segar();
+      $('#gbKirim', m).onclick = () => {
+        const pl = pilihan();
+        window.open(`https://wa.me/${s.wa62}?text=${encodeURIComponent(pesanIngat(pl, s))}`, '_blank', 'noopener');
+        catatIngat(pl);
+        tutup();
+        tabRekap();
+      };
     };
     $('#tabBody').innerHTML = `
       <div class="filters">
@@ -547,13 +613,11 @@
     if ($('#waUlang')) $('#waUlang').onclick = () => { A.waGagal = ''; tabRekap(); };
     $$('[data-ingat]').forEach(b => b.onclick = () => {
       const r = rows[+b.dataset.ingat], s = waMap[`${r.kelas}|${r.absen}`];
-      window.open(`https://wa.me/${s.wa62}?text=${encodeURIComponent(pesanIngat(r, s))}`, '_blank', 'noopener');
-      const log = store.get(KEY_INGAT, {}) || {};
-      const t = new Date(), p2 = x => String(x).padStart(2, '0');
-      log[`${r.kelas}|${r.absen}|${r.asesmenId}`] = `${p2(t.getDate())}/${p2(t.getMonth() + 1)} ${p2(t.getHours())}.${p2(t.getMinutes())}`;
-      store.set(KEY_INGAT, log);
+      window.open(`https://wa.me/${s.wa62}?text=${encodeURIComponent(pesanIngat([r], s))}`, '_blank', 'noopener');
+      catatIngat([r]);
       tabRekap();
     });
+    $$('[data-gabung]').forEach(b => b.onclick = () => dialogGabung(rows[+b.dataset.gabung]));
     $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
     if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
     $('#xls').onclick = () => ekspor(rows, f);
@@ -1117,6 +1181,147 @@
     return m ? `${{ 7: 'VII', 8: 'VIII', 9: 'IX' }[m[1]]} ${m[2]}` : s.replace(/^(VIII|VII|IX)\s*([A-Z])$/, '$1 $2');
   };
 
+  /** Nomor apa pun → "62…" atau '' bila tidak wajar (aturan sama dengan server). */
+  const normWA = x => {
+    let d = String(x == null ? '' : x).replace(/\D/g, '');
+    if (d.startsWith('0')) d = '62' + d.slice(1);
+    else if (d.startsWith('8')) d = '62' + d;
+    return /^628\d{7,11}$/.test(d) && !/(\d)\1{5,}/.test(d.slice(3)) ? d : '';
+  };
+  const tampilWA = d => d ? '0' + d.slice(2) : '';
+  const kunciNama = t => String(t || '').toUpperCase().replace(/['’`]/g, '').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  /** Kemiripan dua nama 0..1 (koefisien Dice atas pasangan huruf). */
+  const miripNama = (a, b) => {
+    const pas = t => { const x = t.replace(/ /g, ''), o = []; for (let i = 0; i < x.length - 1; i++) o.push(x.slice(i, i + 2)); return o; };
+    const pa = pas(a), pb = pas(b);
+    if (!pa.length || !pb.length) return 0;
+    const sisa = [...pb]; let sama = 0;
+    pa.forEach(g => { const j = sisa.indexOf(g); if (j >= 0) { sama++; sisa.splice(j, 1); } });
+    return 2 * sama / (pa.length + pb.length);
+  };
+  const RX_KELAS = /^(VIII|VII|IX|[789])\s*-?\s*([A-Z])$/i;
+
+  /**
+   * Baca satu baris tempelan (dari Excel, Google Sheets, atau ketikan bebas) → { kelas, absen, nama, nomorAsli }.
+   * Urutan kolom bebas: kolom nomor dikenali dari angkanya, kelas dari pola "VII B"/"7B", nama dari hurufnya.
+   */
+  const bacaBaris = line => {
+    let sel = line.split('\t').map(x => x.trim()).filter(Boolean);
+    const out = { kelas: '', absen: NaN, nama: '', namaList: [], nomorAsli: '', ilmiah: false };
+    if (sel.length <= 1) {
+      // tanpa tab: ambil nomor HP dari teks, sisanya kelas/absen/nama
+      let t = line.trim();
+      const hp = (t.match(/\+?\d[\d\s.()-]{7,}\d/g) || []).filter(x => x.replace(/\D/g, '').length >= 9).pop();
+      if (hp) { out.nomorAsli = hp; t = t.replace(hp, ' '); }
+      const mk = t.match(/^\s*(VIII|VII|IX|[789])\s*-?\s*([A-Z])(?![A-Z])/i);
+      if (mk) { out.kelas = mk[0].trim(); t = t.slice(mk[0].length); }
+      const ma = t.match(/^\s*(\d{1,2})[.)\s]/);
+      if (ma) { out.absen = parseInt(ma[1], 10); t = t.slice(ma[0].length); }
+      out.nama = t.replace(/[^A-Za-z' .-]/g, ' ').trim();
+      if (out.nama) out.namaList = [out.nama];
+    } else {
+      sel.forEach(c => {
+        const dig = c.replace(/\D/g, '');
+        if (/\d\.?\d*E\+\d+/i.test(c)) { out.nomorAsli = c; out.ilmiah = true; }
+        else if (!out.kelas && RX_KELAS.test(c)) out.kelas = c;
+        else if (/^\d{1,2}(\.0+)?$/.test(c) && isNaN(out.absen)) out.absen = parseInt(c, 10);
+        else if (dig.length >= 9 && dig.length >= c.replace(/[\s+().-]/g, '').length) { if (!out.nomorAsli) out.nomorAsli = c; }
+        else if (/[A-Za-z]{2,}/.test(c) && !/^(nama|kelas|no|nomor)\b/i.test(c)) out.namaList.push(c);
+      });
+      out.nama = out.namaList[0] || '';
+    }
+    out.kelas = out.kelas ? kelasDariTeks(out.kelas.replace(/-/g, ' ')) : '';
+    return out;
+  };
+
+  /** Cocokkan hasil bacaBaris dengan daftar siswa SSO. Nama diutamakan karena no. absen bisa berbeda. */
+  const cocokSiswa = (b, kelasPilih) => {
+    const kelas = b.kelas || kelasPilih;
+    if (!kelas) return { err: 'Kelas belum diketahui. Pilih kelas di atas atau sertakan kolom kelas.' };
+    if (!A.data.kelas.includes(kelas)) return { err: `Kelas ${kelas} tidak terdaftar di portal.` };
+    const calon = A.wa.filter(s => s.kelas === kelas);
+    // Coba setiap kolom berhuruf (nama lengkap, panggilan, atau kolom lain) → ambil yang paling cocok.
+    const namaUji = (b.namaList || []).map(kunciNama).filter(t => t.length >= 3);
+    if (namaUji.length) {
+      for (const kn of namaUji) {
+        const s = calon.find(x => kunciNama(x.nama) === kn);
+        if (s) return { s };
+      }
+      let best = null;
+      namaUji.forEach(kn => {
+        const skor = calon.map(x => ({ x, v: miripNama(kn, kunciNama(x.nama)) })).sort((p, q) => q.v - p.v);
+        if (skor[0] && skor[0].v >= 0.72 && (!skor[1] || skor[0].v - skor[1].v >= 0.08) && (!best || skor[0].v > best.v)) best = skor[0];
+      });
+      if (best) return { s: best.x, kira: true };
+      // nama ada tapi tidak cocok: jangan menebak lewat no. absen (urutan absen bisa berbeda dengan SSO)
+      return { err: `Nama "${b.nama}" tidak ditemukan di ${kelas}. Periksa ejaan atau kelasnya.` };
+    }
+    if (!isNaN(b.absen)) {
+      const s = calon.find(x => x.absen === b.absen);
+      return s ? { s, lewatAbsen: true } : { err: `No. absen ${b.absen} tidak ada di ${kelas}.` };
+    }
+    return { err: 'Tidak ada nama atau no. absen untuk dicocokkan.' };
+  };
+
+  /** Simpan nomor (langsung terverifikasi). baris: [{kelas, absen, nomor}] */
+  async function simpanNomor(baris) {
+    const r = await api('adminImporWA', { baris }, A.token);
+    const t = new Date(), p2 = x => String(x).padStart(2, '0');
+    const kini = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
+    const gagalBaris = new Set(r.gagal.map(g => g.baris - 1));
+    baris.forEach((b, i) => {
+      if (gagalBaris.has(i)) return;
+      const s = A.wa.find(x => x.kelas === b.kelas && x.absen === b.absen);
+      if (s) { s.wa62 = normWA(b.nomor); s.wa = tampilWA(s.wa62); s.verif = kini; s.kode = ''; }
+    });
+    return r;
+  }
+
+  /** Dialog isi/ubah nomor satu siswa. */
+  function dialogNomor(s, selesai) {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="dnT">
+      <h2 id="dnT" style="margin-top:0">${s.wa ? 'Ubah' : 'Isi'} nomor WhatsApp</h2>
+      <p class="small muted">${esc(s.kelas)} · No. ${s.absen} · <b>${esc(s.nama)}</b></p>
+      <form id="dnF" novalidate>
+        <div class="field"><label class="lbl" for="dnN">Nomor WhatsApp</label>
+          <input class="input num" id="dnN" type="tel" inputmode="tel" placeholder="081234567890" value="${esc(s.wa || '')}">
+          <div class="tiny muted" id="dnK" style="margin-top:6px">Boleh ditulis 0812…, +62 812…, atau dengan tanda hubung. Nomor ini langsung dianggap terverifikasi.</div></div>
+        <div class="row" style="gap:10px">
+          <button class="btn btn-primary grow" id="dnS" type="submit">Simpan</button>
+          <button class="btn btn-ghost" type="button" data-close>Batal</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(m);
+    const tutup = () => m.remove();
+    $('[data-close]', m).onclick = tutup;
+    m.addEventListener('click', e => { if (e.target === m) tutup(); });
+    const inp = $('#dnN', m), ket = $('#dnK', m);
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+    inp.oninput = () => {
+      const d = normWA(inp.value);
+      ket.style.color = '';
+      ket.textContent = !inp.value.trim() ? 'Boleh ditulis 0812…, +62 812…, atau dengan tanda hubung. Nomor ini langsung dianggap terverifikasi.'
+        : d ? `Akan disimpan sebagai ${tampilWA(d)}.` : 'Nomor belum benar (10–13 angka, diawali 08).';
+    };
+    $('#dnF', m).onsubmit = async e => {
+      e.preventDefault();
+      const d = normWA(inp.value);
+      if (!d) { ket.textContent = 'Nomor belum benar (10–13 angka, diawali 08).'; ket.style.color = 'var(--danger)'; inp.focus(); return; }
+      const btn = $('#dnS', m);
+      setBusy(btn, true, 'Menyimpan...');
+      try {
+        const r = await simpanNomor([{ kelas: s.kelas, absen: s.absen, nomor: d }]);
+        if (r.gagal.length) throw new Error(r.gagal[0].pesan);
+        toast(`Nomor ${s.nama} tersimpan.`);
+        tutup();
+        selesai && selesai();
+      } catch (er) { if (!gagal(er)) { ket.textContent = er.message; ket.style.color = 'var(--danger)'; } setBusy(btn, false); }
+    };
+  }
+
   async function tabWA() {
     const body = $('#tabBody');
     if (!A.wa) {
@@ -1146,11 +1351,12 @@
     };
     const aksi = (s, i) => {
       const g = grup(s);
-      if (g === 'kosong') return '<span class="tiny muted">Diminta mengisi saat membuka portal</span>';
+      const isi = `<button class="btn ${g === 'kosong' ? 'btn-primary' : 'btn-ghost'} btn-sm" data-wa="isi" data-i="${i}">${g === 'kosong' ? 'Isi nomor' : 'Ubah nomor'}</button>`;
+      if (g === 'kosong') return isi;
       const ulang = `<button class="btn btn-ghost btn-sm" data-wa="ulang" data-i="${i}">Minta isi ulang</button>`;
-      if (g === 'ok') return `<a class="btn btn-ghost btn-sm" href="${waTo(s.wa62, `Halo ${s.panggilan || s.nama}, `)}" target="_blank" rel="noopener">Chat</a> ${ulang}`;
+      if (g === 'ok') return `<a class="btn btn-ghost btn-sm" href="${waTo(s.wa62, `Halo ${s.panggilan || s.nama}, `)}" target="_blank" rel="noopener">Chat</a> ${isi} ${ulang}`;
       return `<button class="btn ${sudahKirim(s) ? 'btn-ghost' : 'btn-primary'} btn-sm" data-wa="kirim" data-i="${i}">${sudahKirim(s) ? 'Kirim lagi' : 'Kirim kode'}</button>
-        <button class="btn btn-ghost btn-sm" data-wa="valid" data-i="${i}" title="Nomor sudah Bapak/Ibu pastikan benar">Tandai valid</button> ${ulang}`;
+        <button class="btn btn-ghost btn-sm" data-wa="valid" data-i="${i}" title="Nomor sudah Bapak/Ibu pastikan benar">Tandai valid</button> ${isi} ${ulang}`;
     };
 
     body.innerHTML = `
@@ -1172,11 +1378,16 @@
           <td style="text-align:right;white-space:nowrap">${aksi(s, i)}</td></tr>`).join('')
           : '<tr><td colspan="7" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>
 
-      <details class="card mt" id="wImpor">
-        <summary><b>Isi nomor dari data Bapak/Ibu (tempel dari Excel)</b></summary>
-        <p class="small muted">Nomor yang diisi di sini langsung dianggap <b>terverifikasi</b>. Salin kolom <b>Kelas, No. Absen, (Nama), No. WhatsApp</b> dari Excel lalu tempel. Kelas boleh ditulis "VII B" atau "7B".</p>
-        <textarea class="input" id="wt" rows="8" placeholder="VII B&#9;1&#9;NAMA SISWA&#9;081234567890&#10;VII B&#9;2&#9;NAMA SISWA&#9;081298765432"></textarea>
-        <div id="wPrev" class="small mt"></div>
+      <details class="card mt" id="wImpor" ${f.wImporBuka ? 'open' : ''}>
+        <summary><b>Tambah banyak nomor sekaligus (tempel dari Excel / ketik)</b></summary>
+        <p class="small muted" style="margin-top:10px">Untuk satu-dua siswa, cukup tekan <b>Isi nomor</b> / <b>Ubah nomor</b> di tabel. Untuk banyak siswa:
+          pilih kelasnya, lalu tempel baris yang berisi <b>nama siswa dan nomor WA</b> (urutan kolom bebas, kolom lain diabaikan). Bisa juga diketik, satu siswa per baris, misalnya <i>Aimar 089673029969</i>.
+          Siswa dicocokkan dengan <b>nama</b>, jadi nomor absen yang berbeda tidak masalah. Periksa pratinjaunya, lalu simpan. Nomor yang disimpan langsung dianggap terverifikasi.</p>
+        <div class="filters" style="margin:10px 0">
+          <select class="input" id="wtk" aria-label="Kelas untuk data yang ditempel"><option value="">Kelas: ikut kolom data</option>${A.data.kelas.map(k => `<option ${(f.wtKelas ?? f.wKelas) === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+        </div>
+        <textarea class="input" id="wt" rows="7" placeholder="AIMAR YUTAKA BIMA SUROSO&#9;089673029969&#10;Aisyah 0882-0068-72103&#10;VII C&#9;5&#9;ALIFIANDRA NAUFAL&#9;+62 856-4250-2273"></textarea>
+        <div id="wPrev" class="mt"></div>
         <button class="btn btn-primary mt" id="wGo" disabled>Simpan nomor</button>
       </details>`;
 
@@ -1195,6 +1406,7 @@
     $$('[data-wa]').forEach(b => b.onclick = async () => {
       const s = rows[+b.dataset.i];
       if (b.dataset.wa === 'kirim') return kirim(s);
+      if (b.dataset.wa === 'isi') return dialogNomor(s, () => tabWA());
       if (b.dataset.wa === 'valid') {
         if (!await confirmBox({ title: 'Tandai nomor valid?', body: `${esc(s.nama)} · ${esc(s.wa)}<br>Gunakan jika Bapak/Ibu sudah memastikan nomor ini benar milik siswa.`, ok: 'Tandai valid' })) return;
         setBusy(b, true);
@@ -1209,24 +1421,62 @@
       }
     });
 
-    // ---- impor dari Excel ----
-    let baris = [];
-    $('#wt').oninput = () => {
-      baris = $('#wt').value.split(/\r?\n/).map(l => l.split('\t').map(x => x.trim())).filter(c => c.some(Boolean))
-        .map(c => ({ kelas: kelasDariTeks(c[0]), absen: parseInt(c[1], 10), nama: c.length > 3 ? c[2] : '', nomor: c[c.length - 1] }));
-      const ok = baris.filter(b => b.kelas && !isNaN(b.absen) && String(b.nomor).replace(/\D/g, '').length >= 10);
-      $('#wPrev').innerHTML = baris.length ? `${ok.length} dari ${baris.length} baris siap disimpan${ok.length < baris.length ? ' (baris tanpa kelas/absen/nomor yang wajar akan dilaporkan gagal)' : ''}.` : '';
-      $('#wGo').disabled = !baris.length;
+    // ---- tambah banyak nomor sekaligus ----
+    $('#wImpor').ontoggle = e => { f.wImporBuka = e.target.open; };
+    let siap = [];
+    const pratinjau = () => {
+      const kelasPilih = $('#wtk').value;
+      f.wtKelas = kelasPilih;
+      const lines = $('#wt').value.split(/\r?\n/).filter(l => l.trim() && !/^\s*(nama|kelas|no\.?\s*absen|nomor absen)\b/i.test(l));
+      const dipakai = new Map();
+      const hasil = lines.map((l, i) => {
+        const b = bacaBaris(l);
+        const h = { no: i + 1, asli: l.replace(/\t/g, ' · ').slice(0, 70), b };
+        if (b.ilmiah) return { ...h, err: 'Nomor terbaca sebagai angka Excel (misal 8,8E+11). Ubah kolom nomor di Excel menjadi Teks lalu salin lagi.' };
+        if (!b.nomorAsli) return { ...h, err: 'Nomor WA tidak ditemukan di baris ini.' };
+        const d = normWA(b.nomorAsli);
+        if (!d) return { ...h, err: `Nomor "${b.nomorAsli}" tidak wajar (harus 10–13 angka, diawali 08).` };
+        const c = cocokSiswa(b, kelasPilih);
+        if (c.err) return { ...h, err: c.err, d };
+        const k = `${c.s.kelas}|${c.s.absen}`;
+        if (dipakai.has(k)) return { ...h, err: `Siswa yang sama dengan baris ${dipakai.get(k)}.`, d, s: c.s };
+        dipakai.set(k, i + 1);
+        return { ...h, d, s: c.s, kira: c.kira, lewatAbsen: c.lewatAbsen };
+      });
+      siap = hasil.filter(h => !h.err && h.s.wa62 !== h.d);
+      const sama = hasil.filter(h => !h.err && h.s.wa62 === h.d).length;
+      const salah = hasil.filter(h => h.err).length;
+      $('#wPrev').innerHTML = !hasil.length ? '' : `
+        <p class="small"><b>${siap.length}</b> nomor siap disimpan${sama ? ` · ${sama} sudah sama, dilewati` : ''}${salah ? ` · <span style="color:var(--danger)"><b>${salah}</b> baris bermasalah</span>` : ''}.</p>
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr><th>#</th><th>Data ditempel</th><th>Dicocokkan dengan</th><th>Nomor</th><th>Keterangan</th></tr></thead>
+          <tbody>${hasil.map(h => `<tr>
+            <td class="num">${h.no}</td><td class="small">${esc(h.asli)}</td>
+            <td>${h.s ? `${esc(h.s.kelas)} · ${h.s.absen}. ${esc(h.s.nama)}` : '<span class="muted">–</span>'}</td>
+            <td class="num">${h.d ? esc(tampilWA(h.d)) : '<span class="muted">–</span>'}</td>
+            <td class="small">${h.err ? `<span style="color:var(--danger)">${esc(h.err)}</span>`
+              : h.s.wa62 === h.d ? '<span class="muted">Sudah tersimpan</span>'
+              : [h.kira ? '<span class="badge b-tunggu">nama mirip, cek lagi</span>' : '', h.lewatAbsen ? '<span class="badge b-tunggu">dicocokkan lewat no. absen</span>' : '',
+                 h.s.wa62 ? `mengganti ${esc(h.s.wa)}` : '<span class="wa-ok">baru</span>'].filter(Boolean).join(' ')}</td></tr>`).join('')}</tbody></table></div>`;
+      $('#wGo').disabled = !siap.length;
+      $('#wGo').textContent = siap.length ? `Simpan ${siap.length} nomor` : 'Simpan nomor';
     };
+    $('#wt').oninput = pratinjau;
+    $('#wtk').onchange = pratinjau;
     $('#wGo').onclick = async (e) => {
       const btn = e.currentTarget;
       setBusy(btn, true, 'Menyimpan...');
       try {
-        const r = await api('adminImporWA', { baris }, A.token);
-        toast(`${r.berhasil} nomor tersimpan${r.gagal.length ? `, ${r.gagal.length} gagal` : ''}.`, !!r.gagal.length && !r.berhasil);
-        if (r.gagal.length) $('#wPrev').innerHTML = `<div class="notice err">${r.gagal.map(g => `Baris ${g.baris}: ${esc(g.pesan)}`).join('<br>')}</div>`;
-        A.wa = null;
-        if (!r.gagal.length) tabWA(); else { setBusy(btn, false); A.wa = await api('adminDaftarWA', {}, A.token).catch(() => null); }
+        const r = await simpanNomor(siap.map(h => ({ kelas: h.s.kelas, absen: h.s.absen, nomor: h.d })));
+        if (r.gagal.length) {
+          toast(`${r.berhasil} nomor tersimpan, ${r.gagal.length} gagal.`, true);
+          $('#wPrev').insertAdjacentHTML('afterbegin', `<div class="notice err small" style="margin-bottom:10px">${r.gagal.map(g => { const h = siap[g.baris - 1]; return `${esc(h ? h.s.nama : 'Baris ' + g.baris)}: ${esc(g.pesan)}`; }).join('<br>')}</div>`);
+          setBusy(btn, false);
+          return;
+        }
+        toast(`${r.berhasil} nomor tersimpan dan terverifikasi.`);
+        $('#wt').value = '';
+        tabWA();
       } catch (er) { gagal(er); setBusy(btn, false); }
     };
   }
