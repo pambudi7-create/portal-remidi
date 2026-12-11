@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '35';
+  const VERSI = '36';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -679,6 +679,119 @@
         tabRekap();
       };
     };
+    /** Dialog: kirim pengingat otomatis ke banyak siswa lewat Fonnte (dari nomor WA guru). */
+    const dialogMassal = () => {
+      const m = document.createElement('div');
+      m.className = 'modal';
+      m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fmT" style="max-width:760px">
+        <h2 id="fmT" style="margin-top:0">Kirim pengingat otomatis</h2>
+        <p class="small muted" style="margin-top:-6px">Pesan dikirim dari nomor WhatsApp Bapak lewat Fonnte, satu per satu dengan jeda 10–20 detik.</p>
+        <div id="fmIsi"><p class="muted small">Memeriksa sambungan Fonnte…</p></div>
+      </div>`;
+      document.body.appendChild(m);
+      const tutup = () => { m.remove(); tabRekap(); };
+      m.addEventListener('click', e => { if (e.target === m && !kirimJalan) tutup(); });
+      let st = null, kirimJalan = false, cakupan = f.rAses || '', pratinjau = '';
+      const pilihSiswa = {}; // 'kelas|absen' -> false bila dicentang lepas
+      const asesTersedia = asesKelas(f.rKelas);
+      /** Daftar calon: per siswa, remidi yang masuk cakupan (mengikuti filter kelas, status, dan siswa di Rekap). */
+      const calon = () => {
+        const cek = f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].cek : perluIngat;
+        const per = new Map();
+        A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rSiswa || `${r.kelas}|${r.absen}` === f.rSiswa)
+          && (!cakupan || r.asesmenId === cakupan) && cek(r))
+          .forEach(r => { const k = `${r.kelas}|${r.absen}`; if (!per.has(k)) per.set(k, []); per.get(k).push(r); });
+        return [...per.entries()].map(([k, list]) => {
+          const s = waMap[k];
+          let alasan = '';
+          if (!s) alasan = 'tidak ada di SSO';
+          else if (!s.wa62) alasan = 'belum ada nomor';
+          else if (!s.verif) alasan = 'nomor belum terverifikasi';
+          else if (st && st.baru[k]) alasan = `sudah diingatkan ${st.baru[k].slice(11, 16)}`;
+          return { k, list, s, alasan, r: list[0] };
+        }).sort((a, b) => a.r.kelas < b.r.kelas ? -1 : a.r.kelas > b.r.kelas ? 1 : a.r.absen - b.r.absen);
+      };
+      const segar = () => {
+        const isi = $('#fmIsi', m);
+        if (!st) return;
+        if (st.galat) {
+          isi.innerHTML = `<div class="notice err small">${esc(st.galat)}</div>
+            <div class="row" style="margin-top:14px"><button class="btn btn-ghost" data-close>Tutup</button></div>`;
+          $('[data-close]', m).onclick = tutup;
+          return;
+        }
+        const daftar = calon();
+        const bisa = daftar.filter(c => !c.alasan);
+        const dipilih = bisa.filter(c => pilihSiswa[c.k] !== false);
+        if (!pratinjau || !dipilih.some(c => c.k === pratinjau)) pratinjau = dipilih[0] ? dipilih[0].k : '';
+        const lihat = dipilih.find(c => c.k === pratinjau);
+        const lebih = dipilih.length > st.maks;
+        isi.innerHTML = `
+          ${st.aktif ? '' : `<div class="notice err small" style="margin-bottom:12px">Token Fonnte belum dipasang di Apps Script (Setelan proyek → Properti skrip → FONNTE_TOKEN). Pesan belum bisa dikirim.</div>`}
+          <div class="field"><div class="lbl">Remidi yang diingatkan</div>
+            <select class="input" id="fmCak">
+              <option value="">Semua remidi yang belum selesai (satu pesan gabungan per anak)</option>
+              ${asesTersedia.map(a => `<option value="${a.id}" ${cakupan === a.id ? 'selected' : ''}>Hanya ${esc(a.jenjang + ' · ' + a.nama)}</option>`).join('')}
+            </select>
+            <div class="tiny muted" style="margin-top:6px">Mengikuti filter Rekap: ${esc(f.rKelas || 'semua kelas')}${f.rStat ? ' · ' + esc(GRUP[f.rStat].label) : ' · yang belum selesai'}${f.rSiswa ? ' · satu siswa' : ''}.</div>
+          </div>
+          <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 8px">
+            <b>${dipilih.length} siswa dipilih</b><span class="small muted">dari ${bisa.length} yang bisa dikirimi</span>
+            <div class="spacer grow"></div>
+            <button class="link-btn small" id="fmSemua">Pilih semua</button>
+            <button class="link-btn small" id="fmKosong">Kosongkan</button>
+          </div>
+          <div class="table-wrap" style="max-height:300px;overflow:auto"><table class="tbl">
+            <thead><tr><th></th><th>Siswa</th><th>Remidi</th><th>Keterangan</th></tr></thead>
+            <tbody>${daftar.length ? daftar.map(c => `<tr${c.k === pratinjau ? ' style="background:var(--bg)"' : ''}>
+              <td><input type="checkbox" data-fm="${esc(c.k)}" ${c.alasan ? 'disabled' : pilihSiswa[c.k] !== false ? 'checked' : ''} aria-label="Pilih ${esc(c.r.nama)}"></td>
+              <td><button class="link-btn small" data-fmlihat="${esc(c.k)}" ${c.alasan ? 'disabled' : ''}>${esc(c.r.kelas)} · ${c.r.absen}. ${esc(c.r.nama)}</button></td>
+              <td class="small">${c.list.map(r => esc(r.asesmen)).join(', ')}</td>
+              <td class="tiny ${c.alasan ? 'muted' : ''}">${c.alasan ? 'dilewati: ' + esc(c.alasan) : esc(c.s.wa)}</td></tr>`).join('')
+              : '<tr><td colspan="4" class="muted" style="text-align:center;padding:18px">Tidak ada siswa yang perlu diingatkan untuk pilihan ini.</td></tr>'}</tbody></table></div>
+          <div class="field" style="margin-top:14px"><div class="lbl">Pratinjau pesan${lihat ? ` untuk ${esc(lihat.s.panggilan || lihat.r.nama)}` : ''} <span class="tiny muted">(klik nama siswa untuk melihat pesannya)</span></div>
+            <pre class="small" style="white-space:pre-wrap;margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit">${lihat ? esc(pesanIngat(lihat.list, lihat.s)) : 'Belum ada siswa dipilih.'}</pre></div>
+          ${lebih ? `<div class="notice err small" style="margin-top:12px">Paling banyak ${st.maks} siswa sekali kirim supaya nomor Bapak aman. Kurangi pilihan, lalu kirim sisanya setelah yang pertama selesai.</div>` : ''}
+          <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:14px">
+            <button class="btn btn-primary grow" id="fmKirim" ${!st.aktif || !dipilih.length || lebih ? 'disabled' : ''}>Kirim ke ${dipilih.length} siswa</button>
+            <button class="btn btn-ghost" data-close>Batal</button>
+          </div>`;
+        $('[data-close]', m).onclick = tutup;
+        $('#fmCak', m).onchange = e => { cakupan = e.target.value; segar(); };
+        $('#fmSemua', m).onclick = () => { bisa.forEach(c => { pilihSiswa[c.k] = true; }); segar(); };
+        $('#fmKosong', m).onclick = () => { bisa.forEach(c => { pilihSiswa[c.k] = false; }); segar(); };
+        $$('[data-fm]', m).forEach(c => c.onchange = () => { pilihSiswa[c.dataset.fm] = c.checked; segar(); });
+        $$('[data-fmlihat]', m).forEach(b => b.onclick = () => { pratinjau = b.dataset.fmlihat; segar(); });
+        $('#fmKirim', m).onclick = async () => {
+          const menit = Math.max(1, Math.ceil(dipilih.length * 15 / 60));
+          if (!confirm(`Kirim ${dipilih.length} pesan WhatsApp dari nomor Bapak lewat Fonnte?\nPesan terkirim bertahap, kira-kira ${menit} menit sampai selesai.`)) return;
+          kirimJalan = true;
+          const b = $('#fmKirim', m); b.disabled = true; b.textContent = 'Mengirim ke Fonnte…';
+          try {
+            const r = await api('adminKirimWA', { pesan: dipilih.map(c => ({ kelas: c.r.kelas, absen: c.r.absen, pesan: pesanIngat(c.list, c.s), remidi: c.list.map(x => x.asesmen).join(', ') })) }, A.token);
+            const ok = new Set(r.terkirim.map(x => `${x.kelas}|${x.absen}`));
+            catatIngat(dipilih.filter(c => ok.has(c.k)).flatMap(c => c.list));
+            isi.innerHTML = `
+              ${r.gagal ? `<div class="notice err small">Fonnte menolak pengiriman: ${esc(r.gagal)}. Tidak ada pesan yang terkirim. Periksa apakah HP Bapak tersambung di dasbor Fonnte.</div>`
+                : `<div class="notice ok small"><b>${r.terkirim.length} pesan masuk antrean Fonnte.</b> Semua terkirim dalam kira-kira ${r.perkiraanMenit || menit} menit. Halaman ini boleh ditutup.</div>`}
+              ${r.dilewati.length ? `<div class="small" style="margin-top:12px"><b>${r.dilewati.length} dilewati:</b><ul style="margin:6px 0 0 18px">${r.dilewati.map(x => `<li>${esc(x.kelas)} · ${x.absen}. ${esc(x.nama)}: ${esc(x.alasan)}</li>`).join('')}</ul></div>` : ''}
+              <p class="tiny muted" style="margin-top:12px">Catatan pengiriman ada di tab "Log WA" spreadsheet.</p>
+              <div class="row" style="margin-top:14px"><button class="btn btn-primary grow" data-close>Selesai</button></div>`;
+            $('[data-close]', m).onclick = tutup;
+          } catch (e) {
+            if (gagal(e)) { m.remove(); return; }
+            b.disabled = false; b.textContent = `Kirim ke ${dipilih.length} siswa`;
+          } finally { kirimJalan = false; }
+        };
+      };
+      api('adminStatusFonnte', {}, A.token)
+        .then(d => { st = d; segar(); })
+        .catch(e => {
+          if (gagal(e)) { m.remove(); return; }
+          st = { galat: /Aksi tidak dikenal/.test(e.message) ? 'Fitur ini butuh Code.gs versi terbaru. Tempel Code.gs yang baru di Apps Script lalu deploy versi baru.' : e.message };
+          segar();
+        });
+    };
     $('#tabBody').innerHTML = `
       <div class="filters">
         <select class="input" id="rk" aria-label="Filter kelas">${optKelas(f.rKelas)}</select>
@@ -692,6 +805,7 @@
           ${daftarSiswa.map(r => `<option value="${esc(r.kelas)}|${r.absen}" ${f.rSiswa === `${r.kelas}|${r.absen}` ? 'selected' : ''}>${f.rKelas ? '' : esc(r.kelas) + ' · '}${r.absen}. ${esc(r.nama)}</option>`).join('')}
         </select>
         <div class="spacer grow"></div>
+        <button class="btn btn-accent btn-sm" id="fmBuka" ${A.wa ? '' : 'disabled'} title="Kirim pengingat ke banyak siswa sekaligus lewat Fonnte">Kirim otomatis</button>
         <button class="btn btn-ghost btn-sm" id="salinWa" ${rows.length ? '' : 'disabled'}>Salin daftar untuk WA</button>
         <button class="btn btn-primary btn-sm" id="xls">Ekspor Excel</button>
       </div>
@@ -726,6 +840,7 @@
       tabRekap();
     });
     $$('[data-gabung]').forEach(b => b.onclick = () => dialogGabung(rows[+b.dataset.gabung]));
+    $('#fmBuka').onclick = dialogMassal;
     $$('[data-isi]').forEach(b => b.onclick = () => {
       const r = rows[+b.dataset.isi], s = waMap[`${r.kelas}|${r.absen}`];
       if (s) dialogNomor(s, () => tabRekap());
