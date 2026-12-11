@@ -246,8 +246,9 @@
       return;
     }
     if (S.info) $('#appName').textContent = S.info.nama;
-    const kontak = d.kontak || { wa: '', verif: false };
-    if (!kontak.wa && !S.sesi.guru) { showIsiWA(); return; }
+    // d.kontak hanya ada di backend versi baru; tanpa itu fitur WA dilewati.
+    const kontak = d.kontak || { wa: '', verif: true };
+    if (d.kontak && !kontak.wa && !S.sesi.guru) { showIsiWA(); return; }
     const sapa = (S.sesi.siswa && S.sesi.siswa.panggilan) || d.siswa.nama.split(' ')[0];
     const PERLU = ['REMIDI', 'DITOLAK', 'DRAF'];
     const perlu = d.asesmen.filter(a => PERLU.includes(a.status));
