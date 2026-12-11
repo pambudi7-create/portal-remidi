@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '38';
+  const VERSI = '39';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -575,7 +575,8 @@
     if (GRUP.tolak.cek(r)) {
       const p = (A.data.pengumpulan || []).filter(x => x.asesmen === r.asesmenId && x.kelas === r.kelas && x.absen === r.absen && x.status === 'DITOLAK')
         .sort((a, b) => a.waktu < b.waktu ? 1 : -1)[0];
-      const cat = p && p.catatan ? ` (catatan Bapak: "${p.catatan}")` : '';
+      const catatan = p ? String(p.catatan || '').replace(/\s+/g, ' ').trim() : '';
+      const cat = catatan ? ` (catatan Bapak: "${catatan}")` : '';
       return { teks: `foto pekerjaanmu ditolak, tolong unggah ulang foto yang jelas${cat}${ekor}`, tutup };
     }
     if (GRUP.tunggu.cek(r)) return { teks: 'pekerjaanmu sudah Bapak terima dan sedang dikoreksi, tunggu ya', tutup: true };
@@ -584,6 +585,8 @@
   };
   /** Kode isian untuk pesan buatan guru (Pengaturan → Isi pesan pengingat WA). */
   const KODE_ISIAN = [
+    ['isi', 'Isi pengingat standar: satu remidi → "Remidi *ASAS* kamu: …", beberapa remidi → "Kamu masih punya 3 remidi …" lalu daftarnya (lengkap dengan status, catatan Bapak, dan batas)', 'Kamu masih punya 2 remidi yang perlu diselesaikan:\n1. *Bilangan*: foto pekerjaanmu ditolak … (batas 12 Des 2026, 12.00 WIB)\n2. *Rasio*: belum dikerjakan (batas 12 Des 2026, 12.00 WIB)'],
+    ['ajakan', 'Kalimat ajakan membuka portal. Otomatis kosong bila semua remidi di pesan itu sudah ditutup/tuntas', 'Buka https://…/portal-remidi/ lalu masuk dengan password SSO-mu.'],
     ['nama', 'Nama panggilan anak (atau nama lengkap bila panggilan kosong)', 'Alycia'],
     ['nama_lengkap', 'Nama lengkap anak', 'ALYCIA AURALYA PRISCILIA'],
     ['kelas', 'Kelas anak', 'VII A'],
@@ -594,31 +597,30 @@
     ['batas', 'Batas waktu paling awal dari remidi di pesan itu', '12 Des 2026, 10.00 WIB'],
     ['link', 'Alamat portal remidi', 'https://…/portal-remidi/']
   ];
-  /** Isi kode {…} di pesan buatan guru untuk satu anak. Kode yang tidak dikenal dibiarkan apa adanya. */
+  /** Pesan standar (dipakai bila guru belum mengubahnya). Hasilnya sama dengan pesan pengingat versi sebelumnya. */
+  const TEMPLATE_BAWAAN = 'Halo {nama}, ini Pak Puguh.\n{isi}\n\n{ajakan}';
+  /** Isi kode {…} di pesan untuk satu anak. Kode yang tidak dikenal dibiarkan apa adanya. */
   const isiTemplate = (tpl, list, s) => {
     const r0 = list[0];
     const bts = list.map(batasIngat).filter(Boolean).sort()[0];
+    const isi = list.length === 1
+      ? `Remidi *${r0.asesmen}* kamu: ${ketIngat(r0).teks}.`
+      : `${list.every(perluIngat) ? `Kamu masih punya ${list.length} remidi yang perlu diselesaikan:` : 'Ini kabar remidi kamu:'}\n`
+        + list.map((r, i) => `${i + 1}. *${r.asesmen}*: ${ketIngat(r).teks}`).join('\n');
     const nilai = {
+      isi, ajakan: list.some(r => !ketIngat(r).tutup) ? `Buka ${portal} lalu masuk dengan password SSO-mu.` : '',
       nama: (s && s.panggilan) || r0.nama, nama_lengkap: r0.nama, kelas: r0.kelas, absen: String(r0.absen),
       daftar: list.map((r, i) => `${i + 1}. *${r.asesmen}*: ${ketIngat(r).teks}`).join('\n'),
       remidi: list.map(r => r.asesmen).join(', '), jumlah: String(list.length),
       batas: bts ? tglJam(bts) : '-', link: portal
     };
-    return tpl.replace(/\{([a-z_]+)\}/gi, (m, k) => Object.prototype.hasOwnProperty.call(nilai, k.toLowerCase()) ? nilai[k.toLowerCase()] : m);
+    return tpl.replace(/\{([a-z_]+)\}/gi, (m, k) => Object.prototype.hasOwnProperty.call(nilai, k.toLowerCase()) ? nilai[k.toLowerCase()] : m)
+      .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); // rapikan baris kosong bila {ajakan} kosong
   };
   /** Pesan pengingat untuk satu anak, berisi satu atau beberapa remidi. Memakai pesan buatan guru bila ada. */
   const pesanIngat = (list, s) => {
     const tpl = ((A.data && A.data.pengaturan) || {}).TEMPLATE_WA;
-    if (tpl) return isiTemplate(tpl, list, s);
-    const halo = `Halo ${s.panggilan || list[0].nama}, ini Pak Puguh.`;
-    const buka = list.some(r => !ketIngat(r).tutup) ? `\n\nBuka ${portal} lalu masuk dengan password SSO-mu.` : '';
-    if (list.length === 1) {
-      const r = list[0];
-      return `${halo}\nRemidi *${r.asesmen}* kamu: ${ketIngat(r).teks}.${buka}`;
-    }
-    const semuaPerlu = list.every(perluIngat);
-    return `${halo}\n${semuaPerlu ? `Kamu masih punya ${list.length} remidi yang perlu diselesaikan:` : 'Ini kabar remidi kamu:'}\n`
-      + list.map((r, i) => `${i + 1}. *${r.asesmen}*: ${ketIngat(r).teks}`).join('\n') + buka;
+    return isiTemplate(tpl || TEMPLATE_BAWAAN, list, s);
   };
   const KEY_INGAT = 'remidi_admin_ingat'; // { 'kelas|absen|asesmenId': 'dd/mm jj.mm' } pengingat terakhir dari perangkat ini
   function tabRekap() {
@@ -1762,15 +1764,15 @@
         <p class="small muted" style="margin-top:-4px">Dipakai untuk semua pengingat di tab Rekap: tombol <b>Ingatkan</b>, <b>Gabung</b>, dan <b>Kirim otomatis</b>.</p>
         <div id="tpStatus" class="small" style="margin-bottom:10px"></div>
         <div class="field"><label class="lbl" for="tpT">Isi pesan</label>
-          <textarea class="input" id="tpT" rows="8" maxlength="2000" placeholder="Kosong = memakai pesan bawaan"></textarea>
-          <div class="tiny muted" style="margin-top:6px">Klik kode di bawah untuk menyisipkannya di posisi kursor.</div>
+          <textarea class="input" id="tpT" rows="7" maxlength="2000"></textarea>
+          <div class="tiny muted" style="margin-top:6px">Kotak ini sudah berisi pesan standar. Tambahkan kalimat Bapak di mana saja, misalnya di baris paling bawah. Kode dalam kurung kurawal akan diganti otomatis untuk tiap anak. Klik kode di bawah untuk menyisipkannya di posisi kursor.</div>
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${KODE_ISIAN.map(([k]) => `<button type="button" class="btn btn-ghost btn-sm" data-kode="${k}">{${k}}</button>`).join('')}</div>
         </div>
         <div class="field"><div class="lbl">Pratinjau <span class="tiny muted" id="tpSiapa"></span></div>
           <pre class="small" id="tpPrev" style="white-space:pre-wrap;margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit"></pre></div>
         <div class="row" style="gap:10px;flex-wrap:wrap">
           <button class="btn btn-primary" type="button" id="tpS">Simpan pesan</button>
-          <button class="btn btn-ghost" type="button" id="tpB">Kembalikan ke pesan bawaan</button>
+          <button class="btn btn-ghost" type="button" id="tpB">Kembalikan ke pesan standar</button>
         </div>
         <details style="margin-top:16px">
           <summary class="small" style="cursor:pointer"><b>Panduan kode isian</b></summary>
@@ -1779,7 +1781,7 @@
             <thead><tr><th>Kode</th><th>Diganti dengan</th><th>Contoh hasil</th></tr></thead>
             <tbody>${KODE_ISIAN.map(([k, ket, cth]) => `<tr><td><code>{${k}}</code></td><td class="small">${esc(ket)}</td><td class="small" style="white-space:pre-wrap">${esc(cth)}</td></tr>`).join('')}</tbody>
           </table></div>
-          <p class="small muted" style="margin-top:10px"><b>Tips:</b> {daftar} sudah memuat batas tiap remidi, jadi {batas} tidak wajib. Huruf tebal di WhatsApp: *teks*. Miring: _teks_. Tekan Enter untuk baris baru.</p>
+          <p class="small muted" style="margin-top:10px"><b>Tips:</b> {isi} dan {daftar} sudah memuat batas tiap remidi, jadi {batas} tidak wajib. Pakai {isi} untuk kalimat standar, atau {daftar} bila ingin menulis kalimat pembukanya sendiri. Huruf tebal di WhatsApp: *teks*. Miring: _teks_. Tekan Enter untuk baris baru.</p>
           <p class="small muted"><b>Contoh pesan:</b></p>
           <pre class="small" style="white-space:pre-wrap;margin:0;padding:10px 12px;border-radius:10px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit">Selamat pagi {nama}, ini Pak Puguh.
 Kamu masih punya {jumlah} remidi:
@@ -1788,6 +1790,8 @@ Kamu masih punya {jumlah} remidi:
 Kerjakan sebelum {batas} di {link}
 Semangat ya!</pre>
           <button type="button" class="link-btn small" id="tpContoh" style="margin-top:8px">Pakai contoh ini</button>
+          <p class="small muted" style="margin-top:12px"><b>Pesan standar</b> (isi awal kotak):</p>
+          <pre class="small" style="white-space:pre-wrap;margin:0;padding:10px 12px;border-radius:10px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit">${esc(TEMPLATE_BAWAAN)}</pre>
         </details>
       </div>
       <div class="card mt" style="max-width:640px">
@@ -1822,6 +1826,8 @@ Semangat ya!</pre>
       <p class="small muted mt">Link untuk siswa: <a href="${esc(location.href.replace(/admin\.html.*$/, ''))}" target="_blank" rel="noopener">${esc(location.href.replace(/admin\.html.*$/, ''))}</a></p>`;
     // ---- isi pesan pengingat ----
     const tpSimpanan = () => (A.data.pengaturan || {}).TEMPLATE_WA || '';
+    const tpRapi = t => t.replace(/\r\n/g, '\n').trim();
+    const tpBawaan = t => tpRapi(t) === TEMPLATE_BAWAAN;
     // contoh anak untuk pratinjau: yang punya remidi belum selesai, kalau tidak ada siapa saja
     const tpContohAnak = (() => {
       const r = A.data.rekap.find(perluIngat) || A.data.rekap[0];
@@ -1832,21 +1838,20 @@ Semangat ya!</pre>
     })();
     const tpSegar = () => {
       const t = $('#tpT').value;
-      const ubah = t.trim() !== tpSimpanan();
-      $('#tpStatus').innerHTML = tpSimpanan()
-        ? `<span class="badge b-ok">Pesan buatan Bapak</span>${ubah ? ' <span class="tiny" style="color:var(--danger)">ada perubahan yang belum disimpan</span>' : ''}`
-        : `<span class="badge">Pesan bawaan</span>${ubah && t.trim() ? ' <span class="tiny" style="color:var(--danger)">ada perubahan yang belum disimpan</span>' : ''}`;
+      const ubah = tpRapi(t) !== (tpSimpanan() || TEMPLATE_BAWAAN);
+      $('#tpStatus').innerHTML = (tpSimpanan() ? '<span class="badge b-ok">Pesan buatan Bapak</span>' : '<span class="badge">Pesan standar</span>')
+        + (ubah ? ' <span class="tiny" style="color:var(--danger)">ada perubahan yang belum disimpan</span>' : '');
       if (!tpContohAnak) { $('#tpPrev').textContent = 'Belum ada data rekap untuk pratinjau.'; return; }
       const { list, s } = tpContohAnak;
       $('#tpSiapa').textContent = `(contoh: ${list[0].kelas} · ${list[0].absen}. ${list[0].nama})`;
       const lama = A.data.pengaturan.TEMPLATE_WA;
-      A.data.pengaturan.TEMPLATE_WA = t.trim();
+      A.data.pengaturan.TEMPLATE_WA = tpBawaan(t) ? '' : tpRapi(t);
       $('#tpPrev').textContent = pesanIngat(list, s);
       A.data.pengaturan.TEMPLATE_WA = lama;
-      const tanpaDaftar = t.trim() && !/\{(daftar|remidi)\}/i.test(t);
-      $('#tpSiapa').textContent += tanpaDaftar ? ' · Perhatian: pesan belum memuat {daftar} atau {remidi}, anak tidak tahu remidi mana.' : '';
+      const tanpaDaftar = tpRapi(t) && !/\{(isi|daftar|remidi)\}/i.test(t);
+      $('#tpSiapa').textContent += tanpaDaftar ? ' · Perhatian: pesan belum memuat {isi}, {daftar}, atau {remidi}, anak tidak tahu remidi mana.' : '';
     };
-    $('#tpT').value = tpSimpanan();
+    $('#tpT').value = tpSimpanan() || TEMPLATE_BAWAAN;
     $('#tpT').oninput = tpSegar;
     $$('[data-kode]').forEach(b => b.onclick = () => {
       const ta = $('#tpT'), kode = `{${b.dataset.kode}}`;
@@ -1863,14 +1868,18 @@ Semangat ya!</pre>
       setBusy(tombol, true, 'Menyimpan...');
       try {
         const r = await api('adminSimpanTemplate', { teks }, A.token);
-        A.data.pengaturan.TEMPLATE_WA = r.teks; $('#tpT').value = r.teks; toast(pesanOk); tpSegar();
+        A.data.pengaturan.TEMPLATE_WA = r.teks; $('#tpT').value = r.teks || TEMPLATE_BAWAAN; toast(pesanOk); tpSegar();
       } catch (er) {
         if (!gagal(er) && /Aksi tidak dikenal/.test(er.message)) toast('Butuh Code.gs versi terbaru. Tempel Code.gs baru lalu deploy versi baru.', true);
       }
       setBusy(tombol, false);
     };
-    $('#tpS').onclick = () => tpKirim($('#tpT').value, $('#tpS'), $('#tpT').value.trim() ? 'Isi pesan tersimpan. Dipakai untuk semua pengingat.' : 'Kembali memakai pesan bawaan.');
-    $('#tpB').onclick = () => { if (confirm('Kembalikan ke pesan bawaan? Pesan buatan Bapak akan dihapus.')) tpKirim('', $('#tpB'), 'Kembali memakai pesan bawaan.'); };
+    $('#tpS').onclick = () => {
+      const t = $('#tpT').value;
+      if (!tpRapi(t) || tpBawaan(t)) tpKirim('', $('#tpS'), 'Memakai pesan standar.');
+      else tpKirim(t, $('#tpS'), 'Isi pesan tersimpan. Dipakai untuk semua pengingat.');
+    };
+    $('#tpB').onclick = () => { if (confirm('Kembalikan ke pesan standar? Perubahan Bapak akan dihapus.')) tpKirim('', $('#tpB'), 'Kembali memakai pesan standar.'); };
     tpSegar();
     const fnTampil = st => {
       if (!$('#fnStatus')) return;
