@@ -553,6 +553,24 @@
   // ------------------------------------------------------------
   // TAB SOAL & JADWAL
   // ------------------------------------------------------------
+  // Nama siswa diambil dari data rekap (Nilai VII/VIII) untuk pilihan Buka khusus.
+  const nk = s => String(s || '').trim().toUpperCase();
+  const namaSiswa = (kelas, absen) => {
+    const r = A.data.rekap.find(x => nk(x.kelas) === nk(kelas) && +x.absen === +absen);
+    return r ? r.nama : '';
+  };
+  function pilihanSiswa(asesId, kelas) {
+    let list = A.data.rekap.filter(r => nk(r.kelas) === nk(kelas) && r.asesmenId === asesId);
+    if (!list.length) list = A.data.rekap.filter(r => nk(r.kelas) === nk(kelas));
+    const seen = new Set();
+    list = list.filter(r => !seen.has(+r.absen) && seen.add(+r.absen)).sort((a, b) => a.absen - b.absen);
+    if (!list.length) return '<option value="">Tidak ada siswa</option>';
+    return '<option value="">Pilih siswa</option>' + list.map(r => {
+      const st = r.asesmenId === asesId && r.status ? ` · ${LABEL[r.status] || r.status}` : '';
+      return `<option value="${r.absen}">${r.absen}. ${esc(r.nama)}${esc(st)}</option>`;
+    }).join('');
+  }
+
   function tabSoal() {
     const d = A.data;
     const jen = [...new Set(d.asesmen.map(a => a.jenjang))];
@@ -577,15 +595,15 @@
         <div class="filters" style="margin:0">
           <select class="input" id="bkA">${optAses('', false)}</select>
           <select class="input" id="bkK">${A.data.kelas.filter(k => !A.data.asesmen[0] || jenjangKelas(k) === A.data.asesmen[0].jenjang).map(k => `<option>${esc(k)}</option>`).join('')}</select>
-          <input class="input" id="bkN" type="number" min="1" max="60" placeholder="No. absen" style="max-width:120px">
+          <select class="input" id="bkN" aria-label="Siswa" style="min-width:260px"></select>
           <input class="input" id="bkS" type="datetime-local" title="Sampai tanggal dan jam (kosong = tanpa batas)" aria-label="Sampai tanggal dan jam" style="max-width:230px">
           <input class="input" id="bkC" placeholder="Catatan (opsional)">
           <button class="btn btn-accent btn-sm" id="bkAdd">Tambah</button>
         </div>
       </div>
       ${d.bukaKhusus.length ? `<div class="table-wrap mt"><table class="tbl">
-        <thead><tr><th>Asesmen</th><th>Kelas</th><th>Abs</th><th>Sampai</th><th>Catatan</th><th></th></tr></thead>
-        <tbody>${d.bukaKhusus.map(b => `<tr><td>${esc(asesNama(b.asesmen))}</td><td>${esc(b.kelas)}</td><td class="num">${b.absen}</td>
+        <thead><tr><th>Asesmen</th><th>Kelas</th><th>Siswa</th><th>Sampai</th><th>Catatan</th><th></th></tr></thead>
+        <tbody>${d.bukaKhusus.map(b => `<tr><td>${esc(asesNama(b.asesmen))}</td><td>${esc(b.kelas)}</td><td>${b.absen}. ${esc(namaSiswa(b.kelas, b.absen))}</td>
           <td>${b.sampai ? tglJam(b.sampai) : 'Tanpa batas'}</td><td>${esc(b.catatan)}</td>
           <td style="text-align:right"><button class="btn btn-danger btn-sm" data-hapus="${b.row}">Hapus</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
 
@@ -597,13 +615,17 @@
       catch (er) { gagal(er); setBusy(e.currentTarget, false); }
     };
     $$('[data-edit]').forEach(b => b.onclick = () => editorSoal(b.dataset.edit));
+    const isiSiswa = () => { $('#bkN').innerHTML = pilihanSiswa($('#bkA').value, $('#bkK').value); };
     $('#bkA').onchange = () => {
       const a = A.data.asesmen.find(x => x.id === $('#bkA').value);
       $('#bkK').innerHTML = A.data.kelas.filter(k => !a || jenjangKelas(k) === a.jenjang).map(k => `<option>${esc(k)}</option>`).join('');
+      isiSiswa();
     };
+    $('#bkK').onchange = isiSiswa;
+    isiSiswa();
     $('#bkAdd').onclick = async (e) => {
       const data = { asesmen: $('#bkA').value, kelas: $('#bkK').value, absen: $('#bkN').value, sampai: $('#bkS').value, catatan: $('#bkC').value };
-      if (!data.absen) { toast('Isi nomor absen.', true); return; }
+      if (!data.absen) { toast('Pilih siswa dulu.', true); return; }
       setBusy(e.currentTarget, true);
       try { await api('adminBukaKhusus', data, A.token); toast('Akses khusus ditambahkan.'); await muat(true); }
       catch (er) { gagal(er); setBusy(e.currentTarget, false); }
