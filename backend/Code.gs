@@ -90,7 +90,8 @@ var ROUTES = {
   adminStatusFonnte: apiAdminStatusFonnte,
   adminKirimWA: apiAdminKirimWA,
   adminSimpanFonnte: apiAdminSimpanFonnte,
-  adminTesFonnte: apiAdminTesFonnte
+  adminTesFonnte: apiAdminTesFonnte,
+  adminSimpanTemplate: apiAdminSimpanTemplate
 };
 
 function out_(obj) {
@@ -646,6 +647,7 @@ function apiAdminData(d, tok) {
   rows_(SH.soal).forEach(function (r) { var id = String(r[0]).trim(); if (id) jumlahSoal[id] = (jumlahSoal[id] || 0) + 1; });
   var setPublik = {};
   ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) { setPublik[k] = c[k] || ''; });
+  setPublik.TEMPLATE_WA = String(PropertiesService.getScriptProperties().getProperty('TEMPLATE_WA') || '');
   return {
     pengaturan: setPublik, kktp: c.KKTP_NUM, kelas: c.KELAS_LIST, asesmen: asesmen_(), jumlahSoal: jumlahSoal,
     pengumpulan: kumpul, rekap: rekap_(), bukaKhusus: bukaKhusus_(), hariIni: today_(), sekarang: sekarang_(),
@@ -1313,6 +1315,17 @@ function apiAdminSimpanFonnte(d, tok) {
   if (t.length < 8 || /\s/.test(t)) throw new Error('Token tidak valid. Salin token dari menu Device di dasbor Fonnte.');
   props.setProperty('FONNTE_TOKEN', t);
   return { aktif: true, ujung: t.slice(-4) };
+}
+
+/** Admin: simpan isi pesan pengingat buatan guru (kosong = kembali ke pesan bawaan). Disimpan di Script Properties. */
+function apiAdminSimpanTemplate(d, tok) {
+  admin_(tok);
+  var t = String(d.teks || '').replace(/\r\n/g, '\n').trim();
+  var props = PropertiesService.getScriptProperties();
+  if (!t) { props.deleteProperty('TEMPLATE_WA'); return { teks: '' }; }
+  if (t.length > 2000) throw new Error('Pesan terlalu panjang (maks. 2000 karakter).');
+  props.setProperty('TEMPLATE_WA', t);
+  return { teks: t };
 }
 
 /** Admin: kirim pesan uji ke nomor WA_GURU di Pengaturan. */
