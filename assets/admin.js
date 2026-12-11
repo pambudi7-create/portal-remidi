@@ -521,32 +521,177 @@
     return out.join('\n');
   }
 
+  /**
+   * Ekspor rekap ke Excel yang rapi (pustaka xlsx-js-style):
+   * - Ringkasan: jumlah siswa per status untuk tiap kelas & asesmen.
+   * - Satu sheet per kelas: judul, header bertingkat per asesmen, warna status, nilai di bawah KKTP merah.
+   * - Link Foto: tautan foto pekerjaan yang bisa diklik.
+   */
   function ekspor(rows) {
     if (!window.XLSX) { toast('Pustaka Excel belum termuat. Periksa koneksi.', true); return; }
     if (!rows.length) { toast('Tidak ada data untuk diekspor.', true); return; }
+    const K = A.data.kktp;
+    const semester = String(A.data.pengaturan.SEMESTER || '');
+    const tglUnduh = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const enc = XLSX.utils.encode_cell;
+
+    // ---- gaya ----
+    const W = {
+      judul: '173EA5', head: '1E4FD8', head2: 'DCE5FB', head2T: '173EA5', garis: 'C9D3E6', zebra: 'F5F7FC',
+      hijau: 'DFF3E6', hijauT: '17663A', merah: 'FDE4E2', merahT: 'B42318', kuning: 'FFF1CC', kuningT: '7A4F00',
+      abu: 'ECEEF2', abuT: '4B5563', redup: '9AA3B2'
+    };
+    const tepi = { style: 'thin', color: { rgb: W.garis } };
+    const kotak = { top: tepi, bottom: tepi, left: tepi, right: tepi };
+    const gaya = ({ bold = false, warna = '1F2937', sz = 11, isi = '', rata = 'left', bungkus = false, italic = false, garis = true, garisBawah = false } = {}) => ({
+      font: { name: 'Calibri', sz, bold, italic, underline: garisBawah, color: { rgb: warna } },
+      alignment: { vertical: 'center', horizontal: rata, wrapText: bungkus },
+      ...(garis ? { border: kotak } : {}),
+      ...(isi ? { fill: { patternType: 'solid', fgColor: { rgb: isi } } } : {})
+    });
+    const sel = (v, s, extra = {}) => ({ v, t: typeof v === 'number' ? 'n' : 's', s, ...extra });
+    const angka = n => (n === null || n === undefined || n === '') ? '' : Math.round(n * 100) / 100;
+
+    const labelStatus = r => GRUP.belum.cek(r) ? (r.status === 'DITUTUP' ? 'Belum mengerjakan (ditutup)' : 'Belum mengerjakan') : (LABEL[r.status] || r.status);
+    const warnaStatus = r => {
+      if (['TUNTAS', 'TUNTAS_REMIDI', 'DISETUJUI'].includes(r.status)) return [W.hijau, W.hijauT];
+      if (['MENUNGGU', 'DRAF'].includes(r.status)) return [W.kuning, W.kuningT];
+      if (GRUP.belum.cek(r)) return [W.abu, W.abuT];
+      return [W.merah, W.merahT];
+    };
+
+    // Judul + subjudul di atas tabel (digabung selebar tabel)
+    function kepala(ws, merges, judul, lebar) {
+      ws[enc({ r: 0, c: 0 })] = sel(judul, gaya({ bold: true, sz: 15, warna: W.judul, garis: false }));
+      ws[enc({ r: 1, c: 0 })] = sel(`Semester ${semester}  ·  KKTP ${K}  ·  Diunduh ${tglUnduh}`, gaya({ italic: true, sz: 10, warna: W.abuT, garis: false }));
+      merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: lebar - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: lebar - 1 } });
+    }
+
     const wb = XLSX.utils.book_new();
-    const kelasList = [...new Set(rows.map(r => r.kelas))];
+    const kelasList = [...new Set(rows.map(r => r.kelas))].sort();
+
+    // ---------- Sheet Ringkasan ----------
+    {
+      const ws = {}, merges = [];
+      const kol = ['Kelas', 'Asesmen', 'Jumlah siswa', ...Object.values(GRUP).map(g => g.label)];
+      kepala(ws, merges, 'Ringkasan Remidi Matematika', kol.length);
+      kol.forEach((h, c) => { ws[enc({ r: 3, c })] = sel(h, gaya({ bold: true, warna: 'FFFFFF', isi: W.head, rata: 'center', bungkus: true })); });
+      let r = 4;
+      kelasList.forEach(k => {
+        const rk = rows.filter(x => x.kelas === k);
+        [...new Set(rk.map(x => x.asesmen))].forEach(a => {
+          const ra = rk.filter(x => x.asesmen === a);
+          const z = (r % 2) ? '' : W.zebra;
+          ws[enc({ r, c: 0 })] = sel(k, gaya({ isi: z, bold: true }));
+          ws[enc({ r, c: 1 })] = sel(a, gaya({ isi: z }));
+          ws[enc({ r, c: 2 })] = sel(ra.length, gaya({ isi: z, rata: 'center', bold: true }));
+          Object.entries(GRUP).forEach(([key, g], i) => {
+            const n = ra.filter(g.cek).length;
+            const warna = !n ? W.redup : key === 'tuntas' ? W.hijauT : key === 'tunggu' ? W.kuningT : key === 'belum' ? W.merahT : '1F2937';
+            ws[enc({ r, c: 3 + i })] = sel(n, gaya({ isi: z, rata: 'center', warna, bold: !!n }));
+          });
+          r++;
+        });
+      });
+      ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r - 1, c: kol.length - 1 } });
+      ws['!merges'] = merges;
+      ws['!cols'] = [{ wch: 10 }, { wch: 22 }, { wch: 10 }, ...Object.keys(GRUP).map(() => ({ wch: 14 }))];
+      ws['!rows'] = [{ hpt: 24 }, { hpt: 16 }, { hpt: 8 }, { hpt: 34 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Ringkasan');
+    }
+
+    // ---------- Satu sheet per kelas ----------
+    const SUB = ['Nilai Asli', 'Nilai Remidi', 'Percobaan', 'Status', 'Nilai Akhir'];
+    const LEBAR_SUB = [9, 10, 10, 24, 10];
     kelasList.forEach(k => {
+      const ws = {}, merges = [];
       const rk = rows.filter(r => r.kelas === k);
       const asesList = [...new Set(rk.map(r => r.asesmen))];
-      const header = ['No. Absen', 'Nama'];
-      asesList.forEach(a => header.push(`${a} - Nilai Asli`, `${a} - Nilai Remidi`, `${a} - Percobaan`, `${a} - Status`, `${a} - Nilai Akhir`, `${a} - Link Foto`));
-      const siswa = [...new Map(rk.map(r => [r.absen, r.nama])).entries()].sort((a, b) => a[0] - b[0]);
-      const aoa = [header];
-      siswa.forEach(([absen, nama]) => {
-        const row = [absen, nama];
-        asesList.forEach(a => {
-          const r = rk.find(x => x.absen === absen && x.asesmen === a);
-          if (!r) { row.push('', '', '', '', '', ''); return; }
-          row.push(r.nilaiAsli, r.nilaiRemidi ?? '', r.percobaan || '', LABEL[r.status] || r.status, r.nilaiAkhir, (r.foto || []).join(' '));
-        });
-        aoa.push(row);
+      const lebar = 2 + asesList.length * SUB.length;
+      kepala(ws, merges, `Rekap Remidi Matematika · Kelas ${k}`, lebar);
+
+      // header bertingkat: baris 3 = nama asesmen, baris 4 = rincian
+      const hd = gaya({ bold: true, warna: 'FFFFFF', isi: W.head, rata: 'center', bungkus: true });
+      const hd2 = gaya({ bold: true, warna: W.head2T, isi: W.head2, rata: 'center', bungkus: true });
+      [['No', 0], ['Nama Siswa', 1]].forEach(([t, c]) => {
+        ws[enc({ r: 3, c })] = sel(t, hd); ws[enc({ r: 4, c })] = sel('', hd);
+        merges.push({ s: { r: 3, c }, e: { r: 4, c } });
       });
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = header.map((h, i) => ({ wch: i === 1 ? 34 : Math.max(10, Math.min(28, h.length)) }));
+      asesList.forEach((a, i) => {
+        const c0 = 2 + i * SUB.length;
+        SUB.forEach((t, j) => {
+          ws[enc({ r: 3, c: c0 + j })] = sel(j ? '' : a, hd);
+          ws[enc({ r: 4, c: c0 + j })] = sel(t, hd2);
+        });
+        merges.push({ s: { r: 3, c: c0 }, e: { r: 3, c: c0 + SUB.length - 1 } });
+      });
+
+      const siswa = [...new Map(rk.map(r => [r.absen, r.nama])).entries()].sort((a, b) => a[0] - b[0]);
+      siswa.forEach(([absen, nama], idx) => {
+        const r = 5 + idx, z = idx % 2 ? W.zebra : '';
+        ws[enc({ r, c: 0 })] = sel(absen, gaya({ isi: z, rata: 'center' }));
+        ws[enc({ r, c: 1 })] = sel(nama, gaya({ isi: z }));
+        asesList.forEach((a, i) => {
+          const c0 = 2 + i * SUB.length;
+          const d = rk.find(x => x.absen === absen && x.asesmen === a);
+          if (!d) {
+            SUB.forEach((_, j) => { ws[enc({ r, c: c0 + j })] = sel('–', gaya({ isi: z, rata: 'center', warna: W.redup })); });
+            return;
+          }
+          const [isiSt, warnaSt] = warnaStatus(d);
+          const merahJika = n => (n !== '' && n < K) ? W.merahT : '1F2937';
+          const na = angka(d.nilaiAsli), nr = angka(d.nilaiRemidi), nk = angka(d.nilaiAkhir);
+          ws[enc({ r, c: c0 })] = sel(na, gaya({ isi: z, rata: 'center', warna: merahJika(na) }));
+          ws[enc({ r, c: c0 + 1 })] = nr === '' ? sel('–', gaya({ isi: z, rata: 'center', warna: W.redup })) : sel(nr, gaya({ isi: z, rata: 'center', warna: merahJika(nr) }));
+          ws[enc({ r, c: c0 + 2 })] = d.percobaan ? sel(d.percobaan, gaya({ isi: z, rata: 'center' })) : sel('–', gaya({ isi: z, rata: 'center', warna: W.redup }));
+          ws[enc({ r, c: c0 + 3 })] = sel(labelStatus(d), gaya({ isi: isiSt, warna: warnaSt, bold: true, rata: 'center' }));
+          ws[enc({ r, c: c0 + 4 })] = sel(nk, gaya({ isi: z, rata: 'center', bold: true, warna: nk < K ? W.merahT : W.hijauT }));
+        });
+      });
+
+      const akhir = 4 + siswa.length;
+      ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: akhir, c: lebar - 1 } });
+      ws['!merges'] = merges;
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 4, c: 0 }, e: { r: akhir, c: lebar - 1 } }) };
+      ws['!cols'] = [{ wch: 5 }, { wch: 34 }, ...asesList.flatMap(() => LEBAR_SUB.map(w => ({ wch: w })))];
+      ws['!rows'] = [{ hpt: 24 }, { hpt: 16 }, { hpt: 8 }, { hpt: 22 }, { hpt: 30 }, ...siswa.map(() => ({ hpt: 19 }))];
       XLSX.utils.book_append_sheet(wb, ws, k.slice(0, 31));
     });
-    const sem = String(A.data.pengaturan.SEMESTER || '').replace(/[\/\\]/g, '-');
+
+    // ---------- Link foto (bisa diklik) ----------
+    const berFoto = rows.filter(r => (r.foto || []).length)
+      .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.absen - b.absen || a.asesmen.localeCompare(b.asesmen));
+    if (berFoto.length) {
+      const ws = {}, merges = [];
+      const maxF = Math.max(...berFoto.map(r => r.foto.length));
+      const kol = ['Kelas', 'No', 'Nama Siswa', 'Asesmen', 'Status', ...Array.from({ length: maxF }, (_, i) => `Foto ${i + 1}`)];
+      kepala(ws, merges, 'Link Foto Pekerjaan Remidi', kol.length);
+      kol.forEach((h, c) => { ws[enc({ r: 3, c })] = sel(h, gaya({ bold: true, warna: 'FFFFFF', isi: W.head, rata: 'center' })); });
+      berFoto.forEach((d, idx) => {
+        const r = 4 + idx, z = idx % 2 ? W.zebra : '';
+        const [isiSt, warnaSt] = warnaStatus(d);
+        ws[enc({ r, c: 0 })] = sel(d.kelas, gaya({ isi: z }));
+        ws[enc({ r, c: 1 })] = sel(d.absen, gaya({ isi: z, rata: 'center' }));
+        ws[enc({ r, c: 2 })] = sel(d.nama, gaya({ isi: z }));
+        ws[enc({ r, c: 3 })] = sel(d.asesmen, gaya({ isi: z }));
+        ws[enc({ r, c: 4 })] = sel(labelStatus(d), gaya({ isi: isiSt, warna: warnaSt, bold: true, rata: 'center' }));
+        for (let i = 0; i < maxF; i++) {
+          const u = d.foto[i];
+          ws[enc({ r, c: 5 + i })] = u
+            ? sel(`Buka foto ${i + 1}`, gaya({ isi: z, warna: '1E4FD8', garisBawah: true, rata: 'center' }), { l: { Target: u, Tooltip: u } })
+            : sel('', gaya({ isi: z }));
+        }
+      });
+      const akhir = 3 + berFoto.length;
+      ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: akhir, c: kol.length - 1 } });
+      ws['!merges'] = merges;
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 3, c: 0 }, e: { r: akhir, c: kol.length - 1 } }) };
+      ws['!cols'] = [{ wch: 9 }, { wch: 5 }, { wch: 34 }, { wch: 20 }, { wch: 24 }, ...Array.from({ length: maxF }, () => ({ wch: 13 }))];
+      ws['!rows'] = [{ hpt: 24 }, { hpt: 16 }, { hpt: 8 }, { hpt: 24 }, ...berFoto.map(() => ({ hpt: 19 }))];
+      XLSX.utils.book_append_sheet(wb, ws, 'Link Foto');
+    }
+
+    const sem = semester.replace(/[\/\\]/g, '-');
     XLSX.writeFile(wb, `Rekap Remidi ${sem} ${A.data.hariIni}.xlsx`);
   }
 
