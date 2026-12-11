@@ -15,6 +15,7 @@
     check: svg('<path d="M20 6L9 17l-5-5"/>', 'ico ico-lg'),
     clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 'ico ico-lg'),
     retry: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', 'ico ico-lg'),
+    phone: svg('<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>', 'ico ico-lg'),
     camera: svg('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>', 'ico ico-lg')
   };
 
@@ -245,6 +246,8 @@
       return;
     }
     if (S.info) $('#appName').textContent = S.info.nama;
+    const kontak = d.kontak || { wa: '', verif: false };
+    if (!kontak.wa && !S.sesi.guru) { showIsiWA(); return; }
     const sapa = (S.sesi.siswa && S.sesi.siswa.panggilan) || d.siswa.nama.split(' ')[0];
     const PERLU = ['REMIDI', 'DITOLAK', 'DRAF'];
     const perlu = d.asesmen.filter(a => PERLU.includes(a.status));
@@ -289,6 +292,7 @@
         <h1>Halo, ${esc(sapa)}</h1>
         <p class="lead">${ringkas}</p>
       </header>
+      ${kartuWA(kontak)}
       ${perlu.length ? `<h2 class="section-title">Perlu dikerjakan</h2><ul class="ases-list" id="listPerlu">${perlu.map(item).join('')}</ul>` : ''}
       ${lain.length ? `<h2 class="section-title">${perlu.length ? 'Asesmen lainnya' : 'Asesmen'}</h2><ul class="ases-list">${lain.map(item).join('')}</ul>` : ''}
       <details class="howto">
@@ -308,6 +312,7 @@
       setTimeout(() => { showBeranda(); setTimeout(() => { S.cdMuatUlang = false; }, 60000); }, 1500);
     });
     const list = view;
+    pasangWA(kontak);
 
     $$('[data-go]', list).forEach(b => b.onclick = () => {
       const a = d.asesmen.find(x => x.id === b.dataset.id);
@@ -317,6 +322,95 @@
   }
 
   function fmt(n) { return n === null || n === undefined ? '-' : String(Math.round(n * 100) / 100).replace('.', ','); }
+
+  // ------------------------------------------------------------
+  // NOMOR WHATSAPP (wajib diisi, lalu diverifikasi dengan kode dari guru)
+  // ------------------------------------------------------------
+  function kartuWA(k) {
+    if (!k.wa) return '';
+    if (k.verif) return `<p class="wa-line small muted">WhatsApp <b class="num">${esc(k.wa)}</b> <span class="wa-ok">✓ terverifikasi</span> · <button type="button" class="link-btn small" id="waGanti">Ganti nomor</button></p>`;
+    return `<section class="card wa-card" aria-labelledby="waT">
+        <h2 class="wa-title" id="waT">Verifikasi nomor WhatsApp</h2>
+        <p class="small">Pak Puguh akan mengirim <b>kode 4 angka</b> ke WhatsApp <b class="num">${esc(k.wa)}</b>. Masukkan kodenya di sini.</p>
+        <form class="wa-form" id="waForm" novalidate>
+          <label class="sr-only" for="waKode">Kode verifikasi</label>
+          <input class="input wa-kode num" id="waKode" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="••••" pattern="[0-9]{4}">
+          <button class="btn btn-primary" id="waCek" type="submit">Verifikasi</button>
+        </form>
+        <p class="small field-err" id="waErr" role="alert"></p>
+        <p class="tiny muted">Belum menerima kode? Tidak apa-apa, kamu tetap bisa mengerjakan remidi. Nomornya salah? <button type="button" class="link-btn tiny" id="waGanti">Ganti nomor</button></p>
+      </section>`;
+  }
+
+  function pasangWA(k) {
+    const g = $('#waGanti');
+    if (g) g.onclick = () => showIsiWA(k.wa);
+    const f = $('#waForm');
+    if (!f) return;
+    const inp = $('#waKode');
+    inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 4); $('#waErr').textContent = ''; };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (inp.value.length !== 4) { $('#waErr').textContent = 'Kode terdiri dari 4 angka.'; inp.focus(); return; }
+      const btn = $('#waCek');
+      setBusy(btn, true, 'Memeriksa...');
+      try {
+        await api('verifWA', { kode: inp.value }, S.sesi.token);
+        toast('Nomor WhatsApp terverifikasi. Terima kasih!');
+        showBeranda();
+      } catch (er) {
+        if (sesiHabis(er)) return;
+        $('#waErr').textContent = er.message;
+        setBusy(btn, false);
+      }
+    };
+  }
+
+  /** Layar isi nomor WhatsApp. Wajib saat nomor belum ada; `lama` terisi saat siswa mengganti nomor. */
+  function showIsiWA(lama = '') {
+    $('#btnLogout').hidden = false;
+    const ganti = !!lama;
+    const nama = (S.sesi.siswa && (S.sesi.siswa.panggilan || S.sesi.siswa.nama.split(' ')[0])) || '';
+    view.innerHTML = `
+      ${ganti ? `<button class="back-link" id="back">${ICON.back}Beranda</button>` : ''}
+      <section class="login wa-auth">
+        <header class="page-head">
+          <div class="wa-ico" aria-hidden="true">${ICON.phone}</div>
+          <p class="eyebrow">${ganti ? 'Ganti nomor' : 'Satu langkah lagi'}</p>
+          <h1>${ganti ? 'Nomor WhatsApp baru' : `Halo ${esc(nama)}, isi nomor WhatsApp-mu`}</h1>
+          <p class="lead">Nomor ini dipakai Pak Puguh untuk mengingatkan remidi dan tugas. Tulis nomor WhatsApp <b>milikmu sendiri</b> yang aktif.</p>
+        </header>
+        <form class="form" id="waIsi" novalidate>
+          <div class="field">
+            <label class="lbl" for="waNo">Nomor WhatsApp</label>
+            <input class="input num" id="waNo" type="tel" inputmode="tel" autocomplete="tel" placeholder="Contoh: 081234567890" value="${esc(lama)}" required>
+            <div class="tiny muted" style="margin-top:6px">Setelah ini Pak Puguh akan mengirim kode verifikasi ke nomor tersebut.</div>
+          </div>
+          <p class="small field-err" id="waIsiErr" role="alert"></p>
+          <button class="btn btn-primary btn-block btn-lg" id="waSimpan" type="submit">Simpan nomor${ICON.arrow}</button>
+        </form>
+      </section>`;
+    if (ganti) $('#back').onclick = () => showBeranda();
+    const inp = $('#waNo');
+    inp.oninput = () => { $('#waIsiErr').textContent = ''; };
+    setTimeout(() => inp.focus(), 50);
+    $('#waIsi').onsubmit = async (e) => {
+      e.preventDefault();
+      const angka = inp.value.replace(/\D/g, '');
+      if (angka.length < 10) { $('#waIsiErr').textContent = 'Nomor terlalu pendek. Tulis seperti 081234567890.'; inp.focus(); return; }
+      const btn = $('#waSimpan');
+      setBusy(btn, true, 'Menyimpan...');
+      try {
+        await api('simpanWA', { nomor: inp.value }, S.sesi.token);
+        toast('Nomor WhatsApp tersimpan.');
+        showBeranda();
+      } catch (er) {
+        if (sesiHabis(er)) return;
+        $('#waIsiErr').textContent = er.message;
+        setBusy(btn, false);
+      }
+    };
+  }
 
   // ------------------------------------------------------------
   // MENGERJAKAN SOAL

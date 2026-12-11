@@ -63,6 +63,8 @@ var ROUTES = {
   unggahFoto: apiUnggahFoto,
   mulaiUnggahUlang: apiMulaiUnggahUlang,
   selesai: apiSelesai,
+  simpanWA: apiSimpanWA,
+  verifWA: apiVerifWA,
   // ---- admin ----
   adminLogin: apiAdminLogin,
   adminData: apiAdminData,
@@ -79,7 +81,11 @@ var ROUTES = {
   adminHapusBukaKhusus: apiAdminHapusBukaKhusus,
   adminSimpanPengaturan: apiAdminSimpanPengaturan,
   adminGantiSandi: apiAdminGantiSandi,
-  adminMasukSiswa: apiAdminMasukSiswa
+  adminMasukSiswa: apiAdminMasukSiswa,
+  adminDaftarWA: apiAdminDaftarWA,
+  adminTandaiWA: apiAdminTandaiWA,
+  adminResetWA: apiAdminResetWA,
+  adminImporWA: apiAdminImporWA
 };
 
 function out_(obj) {
@@ -234,7 +240,7 @@ function catatGagal_(key) {
 }
 
 // ================================================================
-// DATA SSO (hanya dibaca)
+// DATA SSO (dibaca; khusus kolom No_WA & WA_Terverifikasi juga ditulis, lihat bagian NOMOR WHATSAPP)
 // ================================================================
 function sso_() {
   var c = cfg_();
@@ -242,11 +248,13 @@ function sso_() {
   var v = sh.getDataRange().getDisplayValues();
   var h = v[0].map(function (x) { return String(x).trim().toLowerCase(); });
   var iK = h.indexOf('kelas'), iA = h.indexOf('no_absen'), iN = h.indexOf('nama_siswa'),
-      iP = h.indexOf('password'), iG = h.indexOf('nama panggilan');
+      iP = h.indexOf('password'), iG = h.indexOf('nama panggilan'),
+      iW = h.indexOf('no_wa'), iV = h.indexOf('wa_terverifikasi');
   return v.slice(1).map(function (r) {
     return {
       kelasSSO: norm_(r[iK]), absen: parseInt(r[iA], 10), nama: String(r[iN]).trim(),
-      password: String(r[iP]).trim(), panggilan: iG >= 0 ? String(r[iG]).trim() : ''
+      password: String(r[iP]).trim(), panggilan: iG >= 0 ? String(r[iG]).trim() : '',
+      wa: iW >= 0 ? bacaWA_(r[iW]) : '', waVerif: iV >= 0 ? String(r[iV]).trim() : ''
     };
   }).filter(function (s) { return s.nama && !isNaN(s.absen); });
 }
@@ -428,7 +436,9 @@ function apiBeranda(d, tok) {
     }
     list.push(item);
   });
-  return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU, waktuServer: Date.now() };
+  var kontak = { wa: '', verif: false };
+  try { var sw = waSiswa_(me.k, me.a); kontak = { wa: tampilWA_(sw.wa), verif: !!(sw.wa && sw.waVerif) }; } catch (e) { }
+  return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU, kontak: kontak, waktuServer: Date.now() };
 }
 
 function cekBolehKerjakan_(me, asesId) {
@@ -908,4 +918,242 @@ function cekKoneksi() {
   Logger.log(pesan);
   try { SpreadsheetApp.getActive().toast(pesan); } catch (e) { }
   return pesan;
+}
+
+// ================================================================
+// NOMOR WHATSAPP SISWA
+// Disimpan di database SSO (tab Siswa), kolom "No_WA" dan "WA_Terverifikasi",
+// supaya bisa dibaca aplikasi lain. Portal HANYA menulis dua kolom itu,
+// hanya pada baris siswa yang bersangkutan. Kolom lain (termasuk Password) tidak disentuh.
+// Kode verifikasi disimpan di Database Remidi, tab "Kode WA".
+// ================================================================
+var KOL_WA = 'No_WA', KOL_WA_VERIF = 'WA_Terverifikasi';
+SH.kodeWA = 'Kode WA';
+
+/** "0812-3456 7890" / "+62 812..." / "812..." → "62812..." (atau error bila tidak wajar). */
+function normWA_(s) {
+  var d = String(s || '').replace(/\D/g, '');
+  if (d.indexOf('0') === 0) d = '62' + d.slice(1);
+  else if (d.indexOf('8') === 0) d = '62' + d;
+  if (!/^628\d{7,11}$/.test(d)) throw new Error('Nomor WhatsApp tidak valid. Tulis seperti 081234567890.');
+  if (/(\d)\1{5,}/.test(d.slice(3))) throw new Error('Nomor WhatsApp tidak wajar. Periksa lagi nomormu.');
+  return d;
+}
+/** Nomor tersimpan apa pun bentuknya → "62..." atau '' (tanpa error). */
+function bacaWA_(s) {
+  try { return s ? normWA_(s) : ''; } catch (e) { return ''; }
+}
+function tampilWA_(d) { return d ? '0' + d.slice(2) : ''; }
+
+function ssoSheet_() {
+  var c = cfg_();
+  var sh = SpreadsheetApp.openById(c.SSO_SPREADSHEET_ID).getSheetByName(c.SSO_SHEET || 'Siswa');
+  if (!sh) throw new Error('Tab database SSO tidak ditemukan.');
+  return sh;
+}
+/** Pastikan kolom No_WA & WA_Terverifikasi ada (ditambahkan di paling kanan bila belum). Indeks 0-based. */
+function ssoKolomWA_(sh) {
+  var lastC = sh.getLastColumn();
+  var h = sh.getRange(1, 1, 1, lastC).getDisplayValues()[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  var iW = h.indexOf('no_wa'), iV = h.indexOf('wa_terverifikasi');
+  if (iW < 0) { lastC++; sh.getRange(1, lastC).setValue(KOL_WA); iW = lastC - 1; }
+  if (iV < 0) { lastC++; sh.getRange(1, lastC).setValue(KOL_WA_VERIF); iV = lastC - 1; }
+  return { iK: h.indexOf('kelas'), iA: h.indexOf('no_absen'), iN: h.indexOf('nama_siswa'), iW: iW, iV: iV };
+}
+/**
+ * Tulis No_WA / WA_Terverifikasi untuk banyak siswa sekaligus (panggil di dalam lock_).
+ * ubah: [{ kelasSSO, absen, wa?, verif? }] — properti yang tidak ada → tidak diubah.
+ * Mengembalikan daftar yang tidak ditemukan.
+ */
+function ssoTulisWA_(ubah) {
+  var sh = ssoSheet_();
+  var k = ssoKolomWA_(sh);
+  var last = sh.getLastRow();
+  if (last < 2) throw new Error('Database SSO kosong.');
+  var v = sh.getRange(2, 1, last - 1, Math.max(k.iK, k.iA) + 1).getDisplayValues();
+  var baris = {};
+  v.forEach(function (r, i) { baris[norm_(r[k.iK]) + '|' + parseInt(r[k.iA], 10)] = i; });
+  var kolW = sh.getRange(2, k.iW + 1, last - 1, 1).getValues();
+  var kolV = sh.getRange(2, k.iV + 1, last - 1, 1).getValues();
+  var min = Infinity, max = -1, gagal = [];
+  ubah.forEach(function (u) {
+    var i = baris[u.kelasSSO + '|' + u.absen];
+    if (i === undefined) { gagal.push(u); return; }
+    if (u.wa !== undefined) kolW[i][0] = u.wa;
+    if (u.verif !== undefined) kolV[i][0] = u.verif;
+    min = Math.min(min, i); max = Math.max(max, i);
+  });
+  if (max >= 0) {
+    var n = max - min + 1;
+    sh.getRange(min + 2, k.iW + 1, n, 1).setNumberFormat('@').setValues(kolW.slice(min, max + 1));
+    sh.getRange(min + 2, k.iV + 1, n, 1).setNumberFormat('@').setValues(kolV.slice(min, max + 1));
+  }
+  return gagal;
+}
+
+function kodeSheet_() {
+  var s = ss_(), sh = s.getSheetByName(SH.kodeWA);
+  if (!sh) {
+    sh = s.insertSheet(SH.kodeWA);
+    sh.getRange(1, 1, 1, 6).setValues([['Kelas', 'Absen', 'Nama', 'No WA', 'Kode', 'Dibuat']]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+/** { 'VII B|5': { row, wa, kode } } */
+function kodeMap_() {
+  var sh = kodeSheet_(), o = {};
+  var last = sh.getLastRow();
+  if (last < 2) return o;
+  sh.getRange(2, 1, last - 1, 5).getDisplayValues().forEach(function (r, i) {
+    if (r[0]) o[norm_(r[0]) + '|' + parseInt(r[1], 10)] = { row: i + 2, wa: String(r[3]), kode: String(r[4]) };
+  });
+  return o;
+}
+function kodeAcak_() { return String(Math.floor(1000 + Math.random() * 9000)); }
+/** Buat/ganti kode untuk banyak siswa sekaligus (panggil di dalam lock_). items: [{kelas, absen, nama, wa}] */
+function simpanKode_(items) {
+  if (!items.length) return {};
+  var sh = kodeSheet_(), map = kodeMap_(), baru = [], hasil = {};
+  items.forEach(function (it) {
+    var key = it.kelas + '|' + it.absen, kode = kodeAcak_();
+    var rowVals = [it.kelas, String(it.absen), it.nama, it.wa, kode, now_()];
+    if (map[key]) sh.getRange(map[key].row, 1, 1, 6).setNumberFormat('@').setValues([rowVals]);
+    else baru.push(rowVals);
+    hasil[key] = kode;
+  });
+  if (baru.length) sh.getRange(sh.getLastRow() + 1, 1, baru.length, 6).setNumberFormat('@').setValues(baru);
+  return hasil;
+}
+function hapusKode_(kelas, absen) {
+  var m = kodeMap_()[kelas + '|' + absen];
+  if (m) kodeSheet_().deleteRow(m.row);
+}
+
+/** Data WA seorang siswa dari SSO. */
+function waSiswa_(kelas, absen) {
+  var k = kelasSSO_(kelas);
+  var s = sso_().filter(function (x) { return x.kelasSSO === k && x.absen === absen; })[0];
+  if (!s) throw new Error('Siswa tidak ditemukan di database SSO.');
+  return s;
+}
+
+// ---------- API SISWA ----------
+function apiSimpanWA(d, tok) {
+  var me = siswa_(tok);
+  var wa = normWA_(d.nomor);
+  lock_(function () {
+    var s = waSiswa_(me.k, me.a);
+    if (s.wa === wa && s.waVerif) return; // nomor sama & sudah terverifikasi: tidak ada yang berubah
+    ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, wa: wa, verif: '' }]);
+    simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa }]);
+  });
+  var s2 = waSiswa_(me.k, me.a);
+  return { wa: tampilWA_(s2.wa), verif: !!s2.waVerif };
+}
+
+function apiVerifWA(d, tok) {
+  var me = siswa_(tok);
+  var key = me.k + '|' + me.a;
+  cekBatas_('wa_' + key, 8);
+  var kode = String(d.kode || '').replace(/\D/g, '');
+  var s = waSiswa_(me.k, me.a);
+  if (!s.wa) throw new Error('Isi nomor WhatsApp dulu.');
+  if (s.waVerif) return { wa: tampilWA_(s.wa), verif: true };
+  var k = kodeMap_()[key];
+  if (!k || k.wa !== s.wa) throw new Error('Kode untuk nomormu belum dibuat. Tunggu kiriman kode dari Pak Puguh.');
+  if (kode !== k.kode) { catatGagal_('wa_' + key); throw new Error('Kode salah. Periksa lagi pesan WhatsApp dari Pak Puguh.'); }
+  lock_(function () {
+    ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, verif: now_() }]);
+    hapusKode_(me.k, me.a);
+  });
+  return { wa: tampilWA_(s.wa), verif: true };
+}
+
+// ---------- API ADMIN ----------
+/** Daftar nomor WA semua siswa di kelas aktif + kode verifikasi (kode dibuat otomatis bila belum ada). */
+function apiAdminDaftarWA(d, tok) {
+  admin_(tok);
+  var kelasList = cfg_().KELAS_LIST.map(function (k) { return { kelas: norm_(k), sso: kelasSSO_(k) }; });
+  var siswa = [];
+  sso_().forEach(function (s) {
+    var k = kelasList.filter(function (x) { return x.sso === s.kelasSSO; })[0];
+    if (k) siswa.push({ kelas: k.kelas, absen: s.absen, nama: s.nama, panggilan: s.panggilan, wa62: s.wa, verif: s.waVerif });
+  });
+  var kodes = kodeMap_();
+  var perlu = siswa.filter(function (s) {
+    var k = kodes[s.kelas + '|' + s.absen];
+    return s.wa62 && !s.verif && (!k || k.wa !== s.wa62);
+  });
+  if (perlu.length) {
+    lock_(function () {
+      var baru = simpanKode_(perlu.map(function (s) { return { kelas: s.kelas, absen: s.absen, nama: s.nama, wa: s.wa62 }; }));
+      Object.keys(baru).forEach(function (key) { kodes[key] = { wa: '', kode: baru[key] }; });
+    });
+  }
+  // nomor yang dipakai lebih dari satu siswa
+  var pemakai = {};
+  siswa.forEach(function (s) { if (s.wa62) (pemakai[s.wa62] = pemakai[s.wa62] || []).push(s.kelas + '/' + s.absen + ' ' + s.nama); });
+  return siswa.map(function (s) {
+    var k = kodes[s.kelas + '|' + s.absen];
+    return {
+      kelas: s.kelas, absen: s.absen, nama: s.nama, panggilan: s.panggilan,
+      wa: tampilWA_(s.wa62), wa62: s.wa62, verif: s.verif || '',
+      kode: s.wa62 && !s.verif && k ? k.kode : '',
+      ganda: s.wa62 ? pemakai[s.wa62].filter(function (x) { return x.indexOf(s.kelas + '/' + s.absen + ' ') !== 0; }) : []
+    };
+  }).sort(function (a, b) { return a.kelas < b.kelas ? -1 : a.kelas > b.kelas ? 1 : a.absen - b.absen; });
+}
+
+/** Tandai nomor siswa sebagai terverifikasi (dicek langsung oleh guru). */
+function apiAdminTandaiWA(d, tok) {
+  admin_(tok);
+  var kelas = norm_(d.kelas), absen = parseInt(d.absen, 10);
+  lock_(function () {
+    var s = waSiswa_(kelas, absen);
+    if (!s.wa) throw new Error('Siswa ini belum mengisi nomor WhatsApp.');
+    ssoTulisWA_([{ kelasSSO: kelasSSO_(kelas), absen: absen, verif: now_() }]);
+    hapusKode_(kelas, absen);
+  });
+  return { ok: true };
+}
+
+/** Hapus nomor siswa (nomor salah) → siswa diminta mengisi ulang saat membuka portal. */
+function apiAdminResetWA(d, tok) {
+  admin_(tok);
+  var kelas = norm_(d.kelas), absen = parseInt(d.absen, 10);
+  lock_(function () {
+    waSiswa_(kelas, absen);
+    ssoTulisWA_([{ kelasSSO: kelasSSO_(kelas), absen: absen, wa: '', verif: '' }]);
+    hapusKode_(kelas, absen);
+  });
+  return { ok: true };
+}
+
+/** Isi nomor dari data guru (tempel dari Excel). Langsung ditandai terverifikasi. baris: [{kelas, absen, nomor}] */
+function apiAdminImporWA(d, tok) {
+  admin_(tok);
+  var kelasAktif = cfg_().KELAS_LIST.map(norm_);
+  var ubah = [], gagal = [];
+  (d.baris || []).forEach(function (b, i) {
+    var kelas = norm_(b.kelas), absen = parseInt(b.absen, 10);
+    try {
+      if (kelasAktif.indexOf(kelas) < 0) throw new Error('kelas ' + b.kelas + ' tidak terdaftar');
+      if (isNaN(absen)) throw new Error('no. absen kosong');
+      ubah.push({ kelasSSO: kelasSSO_(kelas), absen: absen, wa: normWA_(b.nomor), verif: now_(), _i: i, _kelas: kelas });
+    } catch (e) { gagal.push({ baris: i + 1, pesan: e.message }); }
+  });
+  var berhasil = 0;
+  if (ubah.length) {
+    lock_(function () {
+      var tidak = ssoTulisWA_(ubah);
+      tidak.forEach(function (u) { gagal.push({ baris: u._i + 1, pesan: 'siswa ' + u._kelas + '/' + u.absen + ' tidak ada di SSO' }); });
+      berhasil = ubah.length - tidak.length;
+      var map = kodeMap_(), sh = kodeSheet_();
+      ubah.map(function (u) { return map[u._kelas + '|' + u.absen]; }).filter(Boolean)
+        .map(function (m) { return m.row; }).sort(function (a, b) { return b - a; })
+        .forEach(function (r) { sh.deleteRow(r); });
+    });
+  }
+  return { berhasil: berhasil, gagal: gagal.sort(function (a, b) { return a.baris - b.baris; }) };
 }

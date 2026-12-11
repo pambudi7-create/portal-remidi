@@ -485,3 +485,15 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .lihat-soal > div { padding: 0 20px 20px; }
 .opt.is-static { cursor: default; }
 .opt-mine { margin-left: auto; font-weight: 700; color: var(--primary); }
+
+/* ---------- Nomor WhatsApp siswa ---------- */
+.field-err { color: var(--danger); font-weight: 600; margin: 0; }
+.field-err:empty { display: none; }
+.wa-auth .page-head { text-align: center; }
+.wa-ico { width: 56px; height: 56px; margin: 0 auto 10px; display: grid; place-items: center; border-radius: 50%; color: var(--primary); background: var(--bg); box-shadow: var(--raise-sm); }
+.wa-card { margin: 0 0 22px; padding: 18px 18px 14px; border-left: 4px solid var(--primary); }
+.wa-title { font-size: 17px; margin: 0 0 6px; }
+.wa-form { display: flex; gap: 10px; align-items: stretch; margin: 12px 0 8px; }
+.wa-kode { max-width: 140px; text-align: center; font-size: 22px; letter-spacing: .35em; font-weight: 700; }
+.wa-line { margin: -6px 0 18px; }
+.wa-ok { color: var(--success); font-weight: 700; }

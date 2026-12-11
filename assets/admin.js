@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '27';
+  const VERSI = '28';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -187,7 +187,7 @@
   // ------------------------------------------------------------
   const TABS = [
     ['verif', 'Koreksi'], ['rekap', 'Rekap & Ekspor'], ['soal', 'Soal & Jadwal'],
-    ['nilai', 'Impor Nilai'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
+    ['nilai', 'Impor Nilai'], ['wa', 'Verifikasi WA'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
   ];
   function render() {
     const menunggu = A.data.pengumpulan.filter(p => p.status === 'MENUNGGU').length;
@@ -205,7 +205,7 @@
       <section id="tabBody"></section>`;
     $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); if (A.basi && !jumlahQ()) segarkanDiam(); else render(); });
     $('#btnSiswa').onclick = dialogSiswa;
-    ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
+    ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, wa: tabWA, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
   }
 
   /** Dialog: buka portal siswa, atau masuk sebagai siswa tertentu tanpa password. */
@@ -1043,6 +1043,134 @@
     };
     $('#pk').onchange = draw; $('#pq').oninput = draw;
     draw();
+  }
+
+  // ------------------------------------------------------------
+  // TAB VERIFIKASI WA
+  // Nomor ada di database SSO (kolom No_WA, WA_Terverifikasi). Guru mengirim kode 4 angka
+  // lewat WhatsApp; siswa memasukkannya di beranda portal → otomatis terverifikasi.
+  // ------------------------------------------------------------
+  const KEY_WA_KIRIM = 'remidi_admin_wa_terkirim'; // { 'VII B|5': kode yang sudah dikirim dari perangkat ini }
+  const waTo = (wa62, teks) => `https://wa.me/${wa62}?text=${encodeURIComponent(teks)}`;
+  /** "7B" / "7 b" / "VII B" → "VII B" */
+  const kelasDariTeks = t => {
+    const s = String(t || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    const m = s.match(/^([789])\s*([A-Z])$/);
+    return m ? `${{ 7: 'VII', 8: 'VIII', 9: 'IX' }[m[1]]} ${m[2]}` : s.replace(/^(VIII|VII|IX)\s*([A-Z])$/, '$1 $2');
+  };
+
+  async function tabWA() {
+    const body = $('#tabBody');
+    if (!A.wa) {
+      body.innerHTML = loading('Memuat nomor WhatsApp dari database SSO...');
+      try { A.wa = await api('adminDaftarWA', {}, A.token); } catch (e) { gagal(e); body.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; return; }
+    }
+    const f = A.f;
+    const portal = location.href.replace(/admin\.html.*$/, '');
+    const terkirim = store.get(KEY_WA_KIRIM, {}) || {};
+    const key = s => `${s.kelas}|${s.absen}`;
+    const sudahKirim = s => !!s.kode && terkirim[key(s)] === s.kode;
+    const grup = s => !s.wa ? 'kosong' : s.verif ? 'ok' : 'belum';
+    const GRUP_WA = { kosong: 'Belum isi nomor', belum: 'Belum terverifikasi', ok: 'Terverifikasi' };
+    const pesanKode = s => `Halo ${s.panggilan || s.nama}, ini Pak Puguh.\nKode verifikasi WhatsApp Portal Remidi kamu: *${s.kode}*\n\nBuka ${portal} lalu masukkan kode ini di beranda. Terima kasih.`;
+
+    const dasar = A.wa.filter(s => !f.wKelas || s.kelas === f.wKelas);
+    const rows = f.wStat ? dasar.filter(s => grup(s) === f.wStat) : dasar;
+    const antre = rows.filter(s => grup(s) === 'belum' && s.kode && !sudahKirim(s));
+    const n = g => dasar.filter(s => grup(s) === g).length;
+    const kartu = (g, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-ws="${g}" aria-pressed="${f.wStat === g}">
+        <div class="v">${n(g)}</div><div class="l">${GRUP_WA[g]}</div></button>`;
+    const statusSel = s => {
+      const g = grup(s);
+      if (g === 'kosong') return '<span class="badge b-remidi">Belum isi nomor</span>';
+      if (g === 'ok') return `<span class="badge b-ok">Terverifikasi</span><div class="tiny muted">${esc(tglJam(s.verif.slice(0, 16)) || s.verif)}</div>`;
+      return sudahKirim(s) ? '<span class="badge b-tunggu">Kode terkirim</span>' : '<span class="badge b-tutup">Belum terverifikasi</span>';
+    };
+    const aksi = (s, i) => {
+      const g = grup(s);
+      if (g === 'kosong') return '<span class="tiny muted">Diminta mengisi saat membuka portal</span>';
+      const ulang = `<button class="btn btn-ghost btn-sm" data-wa="ulang" data-i="${i}">Minta isi ulang</button>`;
+      if (g === 'ok') return `<a class="btn btn-ghost btn-sm" href="${waTo(s.wa62, `Halo ${s.panggilan || s.nama}, `)}" target="_blank" rel="noopener">Chat</a> ${ulang}`;
+      return `<button class="btn ${sudahKirim(s) ? 'btn-ghost' : 'btn-primary'} btn-sm" data-wa="kirim" data-i="${i}">${sudahKirim(s) ? 'Kirim lagi' : 'Kirim kode'}</button>
+        <button class="btn btn-ghost btn-sm" data-wa="valid" data-i="${i}" title="Nomor sudah Bapak/Ibu pastikan benar">Tandai valid</button> ${ulang}`;
+    };
+
+    body.innerHTML = `
+      <div class="filters">
+        <select class="input" id="wk" aria-label="Filter kelas">${optKelas(f.wKelas || '')}</select>
+        <div class="spacer grow"></div>
+        <button class="btn btn-ghost btn-sm" id="wMuat">Muat ulang</button>
+        <button class="btn btn-accent btn-sm" id="wNext" ${antre.length ? '' : 'disabled'}>Kirim kode berikutnya${antre.length ? ` (${antre.length})` : ''}</button>
+      </div>
+      <div class="stats stats-3">${kartu('kosong', 'accent')}${kartu('belum')}${kartu('ok')}</div>
+      <p class="small muted" style="margin:-6px 0 14px">Tekan <b>Kirim kode</b>: WhatsApp terbuka dengan pesan berisi kode, tinggal tekan kirim. Siswa memasukkan kode itu di beranda portal, lalu statusnya otomatis menjadi <b>Terverifikasi</b>. Tombol <b>Kirim kode berikutnya</b> membuka siswa berikutnya yang belum dikirimi kode.</p>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>No. WhatsApp</th><th>Status</th><th>Kode</th><th></th></tr></thead>
+        <tbody>${rows.length ? rows.map((s, i) => `<tr>
+          <td>${esc(s.kelas)}</td><td class="num">${s.absen}</td><td>${esc(s.nama)}</td>
+          <td class="num">${s.wa ? esc(s.wa) : '<span class="muted">–</span>'}${s.ganda && s.ganda.length ? `<div class="tiny" style="color:var(--danger)">Sama dengan ${esc(s.ganda.join(', '))}</div>` : ''}</td>
+          <td>${statusSel(s)}</td>
+          <td class="num"><b>${esc(s.kode || '')}</b></td>
+          <td style="text-align:right;white-space:nowrap">${aksi(s, i)}</td></tr>`).join('')
+          : '<tr><td colspan="7" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>
+
+      <details class="card mt" id="wImpor">
+        <summary><b>Isi nomor dari data Bapak/Ibu (tempel dari Excel)</b></summary>
+        <p class="small muted">Nomor yang diisi di sini langsung dianggap <b>terverifikasi</b>. Salin kolom <b>Kelas, No. Absen, (Nama), No. WhatsApp</b> dari Excel lalu tempel. Kelas boleh ditulis "VII B" atau "7B".</p>
+        <textarea class="input" id="wt" rows="8" placeholder="VII B&#9;1&#9;NAMA SISWA&#9;081234567890&#10;VII B&#9;2&#9;NAMA SISWA&#9;081298765432"></textarea>
+        <div id="wPrev" class="small mt"></div>
+        <button class="btn btn-primary mt" id="wGo" disabled>Simpan nomor</button>
+      </details>`;
+
+    const set = (k, v) => { f[k] = v; tabWA(); };
+    $('#wk').onchange = e => set('wKelas', e.target.value);
+    $$('[data-ws]').forEach(b => b.onclick = () => set('wStat', f.wStat === b.dataset.ws ? '' : b.dataset.ws));
+    $('#wMuat').onclick = () => { A.wa = null; tabWA(); };
+
+    const kirim = s => {
+      window.open(waTo(s.wa62, pesanKode(s)), '_blank', 'noopener');
+      terkirim[key(s)] = s.kode;
+      store.set(KEY_WA_KIRIM, terkirim);
+      tabWA();
+    };
+    $('#wNext').onclick = () => { if (antre[0]) kirim(antre[0]); };
+    $$('[data-wa]').forEach(b => b.onclick = async () => {
+      const s = rows[+b.dataset.i];
+      if (b.dataset.wa === 'kirim') return kirim(s);
+      if (b.dataset.wa === 'valid') {
+        if (!await confirmBox({ title: 'Tandai nomor valid?', body: `${esc(s.nama)} · ${esc(s.wa)}<br>Gunakan jika Bapak/Ibu sudah memastikan nomor ini benar milik siswa.`, ok: 'Tandai valid' })) return;
+        setBusy(b, true);
+        try { await api('adminTandaiWA', { kelas: s.kelas, absen: s.absen }, A.token); const t = new Date(), p2 = x => String(x).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; toast('Ditandai terverifikasi.'); tabWA(); }
+        catch (e) { gagal(e); setBusy(b, false); }
+      }
+      if (b.dataset.wa === 'ulang') {
+        if (!await confirmBox({ title: 'Minta siswa mengisi ulang?', body: `Nomor ${esc(s.wa)} milik ${esc(s.nama)} akan dihapus. Saat membuka portal, siswa diminta menulis nomornya lagi.`, ok: 'Hapus nomor', okClass: 'btn-danger' })) return;
+        setBusy(b, true);
+        try { await api('adminResetWA', { kelas: s.kelas, absen: s.absen }, A.token); s.wa = ''; s.wa62 = ''; s.verif = ''; s.kode = ''; toast('Nomor dihapus. Siswa akan diminta mengisi ulang.'); tabWA(); }
+        catch (e) { gagal(e); setBusy(b, false); }
+      }
+    });
+
+    // ---- impor dari Excel ----
+    let baris = [];
+    $('#wt').oninput = () => {
+      baris = $('#wt').value.split(/\r?\n/).map(l => l.split('\t').map(x => x.trim())).filter(c => c.some(Boolean))
+        .map(c => ({ kelas: kelasDariTeks(c[0]), absen: parseInt(c[1], 10), nama: c.length > 3 ? c[2] : '', nomor: c[c.length - 1] }));
+      const ok = baris.filter(b => b.kelas && !isNaN(b.absen) && String(b.nomor).replace(/\D/g, '').length >= 10);
+      $('#wPrev').innerHTML = baris.length ? `${ok.length} dari ${baris.length} baris siap disimpan${ok.length < baris.length ? ' (baris tanpa kelas/absen/nomor yang wajar akan dilaporkan gagal)' : ''}.` : '';
+      $('#wGo').disabled = !baris.length;
+    };
+    $('#wGo').onclick = async (e) => {
+      const btn = e.currentTarget;
+      setBusy(btn, true, 'Menyimpan...');
+      try {
+        const r = await api('adminImporWA', { baris }, A.token);
+        toast(`${r.berhasil} nomor tersimpan${r.gagal.length ? `, ${r.gagal.length} gagal` : ''}.`, !!r.gagal.length && !r.berhasil);
+        if (r.gagal.length) $('#wPrev').innerHTML = `<div class="notice err">${r.gagal.map(g => `Baris ${g.baris}: ${esc(g.pesan)}`).join('<br>')}</div>`;
+        A.wa = null;
+        if (!r.gagal.length) tabWA(); else { setBusy(btn, false); A.wa = await api('adminDaftarWA', {}, A.token).catch(() => null); }
+      } catch (er) { gagal(er); setBusy(btn, false); }
+    };
   }
 
   // ------------------------------------------------------------
