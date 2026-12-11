@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '40';
+  const VERSI = '41';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -1890,9 +1890,13 @@ Semangat ya!</pre>
     const fnTampil = st => {
       if (!$('#fnStatus')) return;
       $('#fnStatus').innerHTML = st.aktif
-        ? `<span class="badge b-ok">Terpasang</span> token berakhiran <b>…${esc(st.ujung)}</b>. Isi kolom di bawah hanya bila ingin menggantinya.`
+        ? `<span class="badge b-ok">Terpasang</span> Token tersimpan aman di server (berakhiran <b>…${esc(st.ujung)}</b>) dan tetap ada walau aplikasi diperbarui. Kolom di bawah memang selalu tampil kosong demi keamanan.`
         : '<span class="badge b-remidi">Belum terpasang</span> Tempel token, lalu Simpan.';
       $('#fnTes').disabled = !st.aktif; $('#fnH').disabled = !st.aktif;
+      // Token tidak pernah dikirim balik utuh: kolom dikosongkan, tapi ditandai jelas bahwa token sudah tersimpan.
+      $('#fnT').placeholder = st.aktif ? `●●●●●●●● …${st.ujung}  (sudah tersimpan, tidak perlu diisi lagi)` : 'Tempel token dari Fonnte';
+      $('label[for="fnT"]').textContent = st.aktif ? 'Ganti token Fonnte (opsional)' : 'Token Fonnte';
+      $('#fnS').textContent = st.aktif ? 'Ganti token' : 'Simpan token';
     };
     api('adminStatusFonnte', {}, A.token).then(fnTampil).catch(er => {
       if (gagal(er) || !$('#fnStatus')) return;
