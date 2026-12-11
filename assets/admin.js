@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '36';
+  const VERSI = '37';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -727,7 +727,7 @@
         const lihat = dipilih.find(c => c.k === pratinjau);
         const lebih = dipilih.length > st.maks;
         isi.innerHTML = `
-          ${st.aktif ? '' : `<div class="notice err small" style="margin-bottom:12px">Token Fonnte belum dipasang di Apps Script (Setelan proyek → Properti skrip → FONNTE_TOKEN). Pesan belum bisa dikirim.</div>`}
+          ${st.aktif ? '' : `<div class="notice err small" style="margin-bottom:12px">Token Fonnte belum dipasang. Isi dulu di tab <b>Pengaturan</b> → kartu WhatsApp otomatis (Fonnte).</div>`}
           <div class="field"><div class="lbl">Remidi yang diingatkan</div>
             <select class="input" id="fmCak">
               <option value="">Semua remidi yang belum selesai (satu pesan gabungan per anak)</option>
@@ -1728,6 +1728,20 @@
         </form>
       </div>
       <div class="card mt" style="max-width:640px">
+        <h2>WhatsApp otomatis (Fonnte)</h2>
+        <p class="small muted" style="margin-top:-4px">Dipakai tombol <b>Kirim otomatis</b> di tab Rekap. Token diambil dari dasbor fonnte.com → menu Device. Token disimpan tersembunyi di server, tidak di spreadsheet.</p>
+        <div id="fnStatus" class="small muted" style="margin-bottom:12px">Memeriksa…</div>
+        <form id="fnF" autocomplete="off">
+          <div class="field"><label class="lbl" for="fnT">Token Fonnte</label>
+            <input class="input" id="fnT" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel token dari Fonnte"></div>
+          <div class="row" style="gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="fnS">Simpan token</button>
+            <button class="btn btn-ghost" type="button" id="fnTes" disabled>Kirim pesan uji ke WA guru</button>
+            <button class="btn btn-ghost" type="button" id="fnH" disabled>Hapus token</button>
+          </div>
+        </form>
+      </div>
+      <div class="card mt" style="max-width:640px">
         <h2>Pengiriman koreksi</h2>
         <div class="field"><label class="lbl" for="jeda">Kirim otomatis setiap (detik)</label>
           <input class="input" id="jeda" type="number" min="3" max="60" value="${Math.round(jedaKirim() / 1000)}" style="max-width:140px">
@@ -1743,6 +1757,37 @@
         </form>
       </div>
       <p class="small muted mt">Link untuk siswa: <a href="${esc(location.href.replace(/admin\.html.*$/, ''))}" target="_blank" rel="noopener">${esc(location.href.replace(/admin\.html.*$/, ''))}</a></p>`;
+    const fnTampil = st => {
+      if (!$('#fnStatus')) return;
+      $('#fnStatus').innerHTML = st.aktif
+        ? `<span class="badge b-ok">Terpasang</span> token berakhiran <b>…${esc(st.ujung)}</b>. Isi kolom di bawah hanya bila ingin menggantinya.`
+        : '<span class="badge b-remidi">Belum terpasang</span> Tempel token, lalu Simpan.';
+      $('#fnTes').disabled = !st.aktif; $('#fnH').disabled = !st.aktif;
+    };
+    api('adminStatusFonnte', {}, A.token).then(fnTampil).catch(er => {
+      if (gagal(er) || !$('#fnStatus')) return;
+      $('#fnStatus').innerHTML = `<span style="color:var(--danger)">${/Aksi tidak dikenal/.test(er.message) ? 'Butuh Code.gs versi terbaru. Tempel Code.gs baru di Apps Script lalu deploy versi baru.' : esc(er.message)}</span>`;
+    });
+    $('#fnF').onsubmit = async (e) => {
+      e.preventDefault();
+      const t = $('#fnT').value.trim();
+      if (!t) { toast('Tempel token Fonnte dulu.', true); return; }
+      setBusy($('#fnS'), true, 'Menyimpan...');
+      try { fnTampil(await api('adminSimpanFonnte', { token: t }, A.token)); $('#fnT').value = ''; toast('Token Fonnte tersimpan. Coba kirim pesan uji.'); }
+      catch (er) { gagal(er); }
+      setBusy($('#fnS'), false);
+    };
+    $('#fnTes').onclick = async () => {
+      setBusy($('#fnTes'), true, 'Mengirim...');
+      try { const r = await api('adminTesFonnte', {}, A.token); toast(`Pesan uji dikirim ke ${r.tujuan}. Cek WhatsApp Bapak.`); }
+      catch (er) { gagal(er); }
+      setBusy($('#fnTes'), false);
+    };
+    $('#fnH').onclick = async () => {
+      if (!confirm('Hapus token Fonnte? Kirim otomatis tidak bisa dipakai sampai token diisi lagi.')) return;
+      try { fnTampil(await api('adminSimpanFonnte', { hapus: true }, A.token)); toast('Token Fonnte dihapus.'); }
+      catch (er) { gagal(er); }
+    };
     $('#bj').onclick = () => {
       const v = Math.min(60, Math.max(3, parseInt($('#jeda').value, 10) || 8));
       store.set('remidi_admin_jeda', v); $('#jeda').value = v;

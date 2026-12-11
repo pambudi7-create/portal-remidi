@@ -88,7 +88,9 @@ var ROUTES = {
   adminImporWA: apiAdminImporWA,
   adminCekWABaru: apiAdminCekWABaru,
   adminStatusFonnte: apiAdminStatusFonnte,
-  adminKirimWA: apiAdminKirimWA
+  adminKirimWA: apiAdminKirimWA,
+  adminSimpanFonnte: apiAdminSimpanFonnte,
+  adminTesFonnte: apiAdminTesFonnte
 };
 
 function out_(obj) {
@@ -1185,8 +1187,8 @@ function apiAdminCekWABaru(d, tok) {
 
 // ================================================================
 // PENGINGAT OTOMATIS LEWAT FONNTE
-// Token Fonnte disimpan di Script Properties dengan nama FONNTE_TOKEN
-// (Apps Script → Setelan proyek → Properti skrip), tidak pernah di file ini.
+// Token Fonnte diisi guru di admin (tab Pengaturan) dan disimpan di Script Properties
+// dengan nama FONNTE_TOKEN — tidak di spreadsheet dan tidak pernah di file ini.
 // Pesan dikirim dari nomor WA guru yang terhubung di Fonnte, bertahap dengan jeda acak.
 // Setiap pengiriman dicatat di tab "Log WA".
 // ================================================================
@@ -1228,7 +1230,8 @@ function baruDiingatkan_() {
 /** Admin: apakah token Fonnte sudah dipasang + siapa yang baru diingatkan (untuk pratinjau). */
 function apiAdminStatusFonnte(d, tok) {
   admin_(tok);
-  return { aktif: !!tokenFonnte_(), baru: baruDiingatkan_(), maks: FONNTE.maksSekali, jedaJam: FONNTE.jedaUlangJam, sekarang: now_() };
+  var t = tokenFonnte_();
+  return { aktif: !!t, ujung: t ? t.slice(-4) : '', baru: baruDiingatkan_(), maks: FONNTE.maksSekali, jedaJam: FONNTE.jedaUlangJam, sekarang: now_() };
 }
 
 /**
@@ -1239,7 +1242,7 @@ function apiAdminStatusFonnte(d, tok) {
 function apiAdminKirimWA(d, tok) {
   admin_(tok);
   var token = tokenFonnte_();
-  if (!token) throw new Error('Token Fonnte belum dipasang. Tambahkan FONNTE_TOKEN di Setelan proyek → Properti skrip.');
+  if (!token) throw new Error('Token Fonnte belum dipasang. Isi di admin, tab Pengaturan.');
   var items = (d.pesan || []).filter(function (x) { return x && x.kelas && x.pesan; });
   if (!items.length) throw new Error('Tidak ada pesan untuk dikirim.');
   if (items.length > FONNTE.maksSekali) throw new Error('Paling banyak ' + FONNTE.maksSekali + ' siswa sekali kirim.');
@@ -1268,16 +1271,7 @@ function apiAdminKirimWA(d, tok) {
   var data = kirim.map(function (k, i) {
     return { target: k.wa, message: k.pesan, delay: i === 0 ? '0' : FONNTE.jeda, countryCode: '0' };
   });
-  var res, body = {};
-  try {
-    res = UrlFetchApp.fetch(FONNTE.url, {
-      method: 'post', headers: { Authorization: token },
-      payload: { data: JSON.stringify(data) }, muteHttpExceptions: true
-    });
-    try { body = JSON.parse(res.getContentText()); } catch (e) { body = { status: false, reason: 'balasan Fonnte tidak terbaca (HTTP ' + res.getResponseCode() + ')' }; }
-  } catch (e) {
-    body = { status: false, reason: 'tidak bisa menghubungi Fonnte: ' + e.message };
-  }
+  var body = kirimFonnte_(token, { data: JSON.stringify(data) });
   var ok = body.status === true || body.Status === true;
   var ids = [].concat(body.id || []);
   var waktu = now_();
@@ -1295,13 +1289,50 @@ function apiAdminKirimWA(d, tok) {
   return hasil;
 }
 
+/** Kirim ke Fonnte; selalu mengembalikan objek { status, reason?, ... } (tidak melempar galat). */
+function kirimFonnte_(token, payload) {
+  try {
+    var res = UrlFetchApp.fetch(FONNTE.url, { method: 'post', headers: { Authorization: token }, payload: payload, muteHttpExceptions: true });
+    try { return JSON.parse(res.getContentText()); }
+    catch (e) { return { status: false, reason: 'balasan Fonnte tidak terbaca (HTTP ' + res.getResponseCode() + ')' }; }
+  } catch (e) {
+    var m = String(e.message || e);
+    if (/permission|izin|UrlFetchApp|authoriz/i.test(m)) {
+      return { status: false, reason: 'skrip belum diberi izin menghubungi Fonnte. Buka Apps Script, pilih fungsi tesFonnte, klik Jalankan, lalu izinkan' };
+    }
+    return { status: false, reason: 'tidak bisa menghubungi Fonnte: ' + m };
+  }
+}
+
+/** Admin: simpan atau hapus token Fonnte (disimpan di Script Properties, tidak pernah dikirim balik utuh). */
+function apiAdminSimpanFonnte(d, tok) {
+  admin_(tok);
+  var props = PropertiesService.getScriptProperties();
+  if (d.hapus) { props.deleteProperty('FONNTE_TOKEN'); return { aktif: false, ujung: '' }; }
+  var t = String(d.token || '').trim();
+  if (t.length < 8 || /\s/.test(t)) throw new Error('Token tidak valid. Salin token dari menu Device di dasbor Fonnte.');
+  props.setProperty('FONNTE_TOKEN', t);
+  return { aktif: true, ujung: t.slice(-4) };
+}
+
+/** Admin: kirim pesan uji ke nomor WA_GURU di Pengaturan. */
+function apiAdminTesFonnte(d, tok) {
+  admin_(tok);
+  var token = tokenFonnte_();
+  if (!token) throw new Error('Token Fonnte belum dipasang.');
+  var tujuan = bacaWA_(cfg_().WA_GURU);
+  if (!tujuan) throw new Error('Isi dulu "Nomor WA guru" di kartu Pengaturan aplikasi, lalu simpan.');
+  var body = kirimFonnte_(token, { target: tujuan, message: 'Tes Portal Remidi: Fonnte sudah tersambung. (' + now_() + ')', countryCode: '0' });
+  if (!(body.status === true || body.Status === true)) throw new Error('Fonnte menolak: ' + (body.reason || 'tanpa alasan'));
+  return { tujuan: tampilWA_(tujuan), detail: String(body.detail || '') };
+}
+
 /**
- * Jalankan SEKALI dari editor Apps Script (pilih tesFonnte → Jalankan) untuk:
- * 1) memberi izin skrip menghubungi Fonnte, dan 2) mengirim pesan uji ke nomor WA_GURU di tab Pengaturan.
+ * Opsional dari editor Apps Script: kirim pesan uji ke WA_GURU (sekaligus memberi izin skrip menghubungi Fonnte).
  */
 function tesFonnte() {
   var token = tokenFonnte_();
-  if (!token) throw new Error('FONNTE_TOKEN belum ada di Properti skrip.');
+  if (!token) throw new Error('Token Fonnte belum diisi di admin (tab Pengaturan).');
   var tujuan = bacaWA_(cfg_().WA_GURU);
   if (!tujuan) throw new Error('Isi WA_GURU di tab Pengaturan dengan nomor tujuan pesan uji.');
   var res = UrlFetchApp.fetch(FONNTE.url, {
@@ -1309,4 +1340,9 @@ function tesFonnte() {
     payload: { target: tujuan, message: 'Tes Portal Remidi: Fonnte sudah tersambung.', countryCode: '0' }, muteHttpExceptions: true
   });
   Logger.log(res.getContentText());
+}
+/** Jalankan sekali dari editor bila diminta izin: hanya memberi izin skrip menghubungi layanan luar, tanpa mengirim pesan. */
+function beriIzinFonnte() {
+  UrlFetchApp.fetch('https://api.fonnte.com', { muteHttpExceptions: true });
+  Logger.log('Izin sudah diberikan.');
 }
