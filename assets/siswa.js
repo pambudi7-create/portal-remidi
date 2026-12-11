@@ -329,7 +329,7 @@
   // ------------------------------------------------------------
   function kartuWA(k) {
     if (!k.wa) return '';
-    if (k.verif) return `<p class="wa-line small muted">WhatsApp <b class="num">${esc(k.wa)}</b> <span class="wa-ok">✓ terverifikasi</span> · <button type="button" class="link-btn small" id="waGanti">Ganti nomor</button></p>`;
+    if (k.verif) return `<p class="wa-line small muted">WhatsApp <b class="num">${esc(k.wa)}</b> <span class="wa-ok">✓ terverifikasi</span> · <a class="link-btn small" href="${waLink(`Halo Pak Puguh, saya ${S.sesi.siswa.nama}, kelas ${S.sesi.siswa.kelas} no. absen ${S.sesi.siswa.absen}. Nomor WhatsApp saya sudah ganti. Mohon dibuka agar saya bisa mengisi nomor baru. Terima kasih.`)}" target="_blank" rel="noopener">Nomor ganti? Hubungi Pak Puguh</a></p>`;
     return `<section class="card wa-card" aria-labelledby="waT">
         <h2 class="wa-title" id="waT">Verifikasi nomor WhatsApp</h2>
         <p class="small">Pak Puguh akan mengirim <b>kode 4 angka</b> ke WhatsApp <b class="num">${esc(k.wa)}</b>. Masukkan kodenya di sini.</p>

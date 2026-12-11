@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '29';
+  const VERSI = '30';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -457,13 +457,53 @@
     tuntas: { label: 'Tuntas', cek: r => ['TUNTAS', 'TUNTAS_REMIDI'].includes(r.status) }
   };
 
+  const KEY_INGAT = 'remidi_admin_ingat'; // { 'kelas|absen|asesmenId': 'dd/mm jj.mm' } pengingat terakhir dari perangkat ini
   function tabRekap() {
     const f = A.f;
-    const dasar = A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rAses || r.asesmenId === f.rAses));
+    // Nomor WA siswa (dari SSO) dimuat di belakang layar untuk tombol "Ingatkan".
+    if (!A.wa && !A.waMuat) {
+      A.waMuat = api('adminDaftarWA', {}, A.token)
+        .then(d => { A.wa = d; if (A.tab === 'rekap') tabRekap(); })
+        .catch(() => { }).finally(() => { A.waMuat = null; });
+    }
+    const waMap = {};
+    (A.wa || []).forEach(s => { waMap[`${s.kelas}|${s.absen}`] = s; });
+    const perKelas = A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rAses || r.asesmenId === f.rAses));
+    // daftar siswa untuk filter per anak
+    const daftarSiswa = [...new Map(perKelas.map(r => [`${r.kelas}|${r.absen}`, r])).values()]
+      .sort((a, b) => a.kelas < b.kelas ? -1 : a.kelas > b.kelas ? 1 : a.absen - b.absen);
+    if (f.rSiswa && !daftarSiswa.some(r => `${r.kelas}|${r.absen}` === f.rSiswa)) f.rSiswa = '';
+    const dasar = perKelas.filter(r => !f.rSiswa || `${r.kelas}|${r.absen}` === f.rSiswa);
     const rows = f.rStat && GRUP[f.rStat] ? dasar.filter(GRUP[f.rStat].cek) : dasar;
     const n = k => dasar.filter(GRUP[k].cek).length;
     const kartu = (k, label, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-stat="${k}" aria-pressed="${f.rStat === k}">
         <div class="v">${n(k)}</div><div class="l">${label}</div></button>`;
+    const portal = location.href.replace(/admin\.html.*$/, '');
+    /** Pesan pengingat sesuai status siswa; '' bila tidak perlu diingatkan. */
+    const pesanIngat = (r, s) => {
+      const halo = `Halo ${s.panggilan || r.nama}, ini Pak Puguh.`;
+      const a = (A.data.asesmen || []).find(x => x.id === r.asesmenId) || {};
+      const bk = (A.data.bukaKhusus || []).find(b => b.asesmen === r.asesmenId && b.kelas === r.kelas && b.absen === r.absen);
+      const batas = (bk && bk.sampai) || a.tutup;
+      const ketBatas = batas ? ` Batasnya ${tglJam(batas)}.` : '';
+      const buka = `\n\nBuka ${portal} lalu masuk dengan password SSO-mu.`;
+      const tutup = r.status === 'DITUTUP';
+      if (GRUP.belum.cek(r)) return `${halo}\nKamu belum mengerjakan *remidi ${r.asesmen}*.${tutup ? ' Waktunya sudah ditutup; kalau masih ingin mengerjakan, balas pesan ini ya.' : ketBatas + buka}`;
+      if (GRUP.coba.cek(r)) return `${halo}\nNilai *remidi ${r.asesmen}* kamu masih ${fmt(r.nilaiRemidi)}, belum mencapai ${A.data.kktp}. Ayo coba lagi.${tutup ? ' Waktunya sudah ditutup; balas pesan ini kalau ingin dibuka lagi.' : ketBatas + buka}`;
+      if (GRUP.draf.cek(r)) return `${halo}\nFoto pekerjaan *remidi ${r.asesmen}* kamu belum selesai dikirim. Tolong lanjutkan kirim fotonya.${ketBatas}${buka}`;
+      if (GRUP.tolak.cek(r)) return `${halo}\nFoto *remidi ${r.asesmen}* kamu perlu diunggah ulang. Catatan Bapak ada di portal.${ketBatas}${buka}`;
+      return `${halo}\n`;
+    };
+    const tombolIngat = (r, i) => {
+      if (GRUP.tuntas.cek(r) || GRUP.tunggu.cek(r)) return '<span class="tiny muted">–</span>';
+      if (!A.wa) return '<span class="tiny muted">memuat…</span>';
+      const s = waMap[`${r.kelas}|${r.absen}`];
+      if (!s || !s.wa62) return '<span class="tiny muted">Belum ada nomor</span>';
+      const sudah = (store.get(KEY_INGAT, {}) || {})[`${r.kelas}|${r.absen}|${r.asesmenId}`];
+      return `<button class="btn ${sudah ? 'btn-ghost' : 'btn-primary'} btn-sm" data-ingat="${i}" title="${esc(s.wa)}">${sudah ? 'Ingatkan lagi' : 'Ingatkan'}</button>`
+        + (s.verif ? '' : '<div class="tiny muted">nomor belum terverifikasi</div>')
+        + (sudah ? `<div class="tiny muted">terakhir ${esc(sudah)}</div>` : '');
+    };
     $('#tabBody').innerHTML = `
       <div class="filters">
         <select class="input" id="rk" aria-label="Filter kelas">${optKelas(f.rKelas)}</select>
@@ -471,6 +511,10 @@
         <select class="input" id="rs" aria-label="Filter status">
           <option value="">Semua status</option>
           ${Object.entries(GRUP).map(([k, g]) => `<option value="${k}" ${f.rStat === k ? 'selected' : ''}>${g.label}</option>`).join('')}
+        </select>
+        <select class="input" id="rn" aria-label="Filter siswa">
+          <option value="">Semua siswa</option>
+          ${daftarSiswa.map(r => `<option value="${esc(r.kelas)}|${r.absen}" ${f.rSiswa === `${r.kelas}|${r.absen}` ? 'selected' : ''}>${f.rKelas ? '' : esc(r.kelas) + ' · '}${r.absen}. ${esc(r.nama)}</option>`).join('')}
         </select>
         <div class="spacer grow"></div>
         <button class="btn btn-ghost btn-sm" id="salinWa" ${rows.length ? '' : 'disabled'}>Salin daftar untuk WA</button>
@@ -486,16 +530,27 @@
       </div>
       <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring.</p>
       <div class="table-wrap"><table class="tbl">
-        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th></tr></thead>
-        <tbody>${rows.length ? rows.map(r => `<tr>
+        <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th><th>Ingatkan</th></tr></thead>
+        <tbody>${rows.length ? rows.map((r, i) => `<tr>
           <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td><td>${esc(r.asesmen)}</td>
           <td class="num">${fmt(r.nilaiAsli)}</td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
-          <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')
-          : '<tr><td colspan="9" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
+          <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td>
+          <td style="white-space:nowrap">${tombolIngat(r, i)}</td></tr>`).join('')
+          : '<tr><td colspan="10" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
     const set = (k, v) => { f[k] = v; tabRekap(); };
     $('#rk').onchange = e => { f.rAses = cocokAses(f.rAses, e.target.value); set('rKelas', e.target.value); };
     $('#ra').onchange = e => set('rAses', e.target.value);
     $('#rs').onchange = e => set('rStat', e.target.value);
+    $('#rn').onchange = e => set('rSiswa', e.target.value);
+    $$('[data-ingat]').forEach(b => b.onclick = () => {
+      const r = rows[+b.dataset.ingat], s = waMap[`${r.kelas}|${r.absen}`];
+      window.open(`https://wa.me/${s.wa62}?text=${encodeURIComponent(pesanIngat(r, s))}`, '_blank', 'noopener');
+      const log = store.get(KEY_INGAT, {}) || {};
+      const t = new Date(), p2 = x => String(x).padStart(2, '0');
+      log[`${r.kelas}|${r.absen}|${r.asesmenId}`] = `${p2(t.getDate())}/${p2(t.getMonth() + 1)} ${p2(t.getHours())}.${p2(t.getMinutes())}`;
+      store.set(KEY_INGAT, log);
+      tabRekap();
+    });
     $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
     if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
     $('#xls').onclick = () => ekspor(rows, f);

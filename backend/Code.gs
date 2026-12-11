@@ -1045,6 +1045,8 @@ function apiSimpanWA(d, tok) {
   lock_(function () {
     var s = waSiswa_(me.k, me.a);
     if (s.wa === wa && s.waVerif) return; // nomor sama & sudah terverifikasi: tidak ada yang berubah
+    // Nomor yang sudah terverifikasi hanya bisa diganti lewat guru (tombol "Minta isi ulang" di admin).
+    if (s.wa && s.waVerif) throw new Error('Nomor WhatsApp-mu sudah terverifikasi. Untuk menggantinya, hubungi Pak Puguh.');
     ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, wa: wa, verif: '' }]);
     simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa }]);
   });
