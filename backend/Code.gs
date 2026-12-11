@@ -85,7 +85,8 @@ var ROUTES = {
   adminDaftarWA: apiAdminDaftarWA,
   adminTandaiWA: apiAdminTandaiWA,
   adminResetWA: apiAdminResetWA,
-  adminImporWA: apiAdminImporWA
+  adminImporWA: apiAdminImporWA,
+  adminCekWABaru: apiAdminCekWABaru
 };
 
 function out_(obj) {
@@ -640,7 +641,7 @@ function apiAdminData(d, tok) {
   var jumlahSoal = {};
   rows_(SH.soal).forEach(function (r) { var id = String(r[0]).trim(); if (id) jumlahSoal[id] = (jumlahSoal[id] || 0) + 1; });
   var setPublik = {};
-  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) { setPublik[k] = c[k] || ''; });
+  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI', 'EMAIL_NOTIF'].forEach(function (k) { setPublik[k] = c[k] || ''; });
   return {
     pengaturan: setPublik, kktp: c.KKTP_NUM, kelas: c.KELAS_LIST, asesmen: asesmen_(), jumlahSoal: jumlahSoal,
     pengumpulan: kumpul, rekap: rekap_(), bukaKhusus: bukaKhusus_(), hariIni: today_(), sekarang: sekarang_(),
@@ -874,7 +875,7 @@ function apiAdminHapusBukaKhusus(d, tok) {
 
 function apiAdminSimpanPengaturan(d, tok) {
   admin_(tok);
-  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI'].forEach(function (k) {
+  ['SEMESTER', 'KKTP', 'WA_GURU', 'KELAS', 'NAMA_APLIKASI', 'EMAIL_NOTIF'].forEach(function (k) {
     if (d.hasOwnProperty(k)) setCfg_(k, String(d[k]).trim());
   });
   return { ok: true };
@@ -995,8 +996,10 @@ function kodeSheet_() {
   var s = ss_(), sh = s.getSheetByName(SH.kodeWA);
   if (!sh) {
     sh = s.insertSheet(SH.kodeWA);
-    sh.getRange(1, 1, 1, 6).setValues([['Kelas', 'Absen', 'Nama', 'No WA', 'Kode', 'Dibuat']]);
+    sh.getRange(1, 1, 1, 7).setValues([['Kelas', 'Absen', 'Nama', 'No WA', 'Kode', 'Dibuat', 'Sumber']]);
     sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < 7) {
+    sh.getRange(1, 7).setValue('Sumber'); // tab lama: tambah kolom penanda nomor dari siswa
   }
   return sh;
 }
@@ -1017,12 +1020,12 @@ function simpanKode_(items) {
   var sh = kodeSheet_(), map = kodeMap_(), baru = [], hasil = {};
   items.forEach(function (it) {
     var key = it.kelas + '|' + it.absen, kode = kodeAcak_();
-    var rowVals = [it.kelas, String(it.absen), it.nama, it.wa, kode, now_()];
-    if (map[key]) sh.getRange(map[key].row, 1, 1, 6).setNumberFormat('@').setValues([rowVals]);
+    var rowVals = [it.kelas, String(it.absen), it.nama, it.wa, kode, now_(), it.sumber || ''];
+    if (map[key]) sh.getRange(map[key].row, 1, 1, 7).setNumberFormat('@').setValues([rowVals]);
     else baru.push(rowVals);
     hasil[key] = kode;
   });
-  if (baru.length) sh.getRange(sh.getLastRow() + 1, 1, baru.length, 6).setNumberFormat('@').setValues(baru);
+  if (baru.length) sh.getRange(sh.getLastRow() + 1, 1, baru.length, 7).setNumberFormat('@').setValues(baru);
   return hasil;
 }
 function hapusKode_(kelas, absen) {
@@ -1042,14 +1045,18 @@ function waSiswa_(kelas, absen) {
 function apiSimpanWA(d, tok) {
   var me = siswa_(tok);
   var wa = normWA_(d.nomor);
+  var notif = null;
   lock_(function () {
     var s = waSiswa_(me.k, me.a);
     if (s.wa === wa && s.waVerif) return; // nomor sama & sudah terverifikasi: tidak ada yang berubah
     // Nomor yang sudah terverifikasi hanya bisa diganti lewat guru (tombol "Minta isi ulang" di admin).
     if (s.wa && s.waVerif) throw new Error('Nomor WhatsApp-mu sudah terverifikasi. Untuk menggantinya, hubungi Pak Puguh.');
+    if (s.wa === wa && kodeMap_()[me.k + '|' + me.a]) return; // nomor sama dikirim ulang: tidak ada yang baru
     ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, wa: wa, verif: '' }]);
-    simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa }]);
+    var kode = simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa, sumber: 'siswa' }])[me.k + '|' + me.a];
+    notif = { kelas: me.k, absen: me.a, nama: me.n, panggilan: s.panggilan, wa: wa, lama: s.wa, kode: kode };
   });
+  if (notif) kirimNotifWA_(notif); // di luar lock: email tidak menahan siswa lain
   var s2 = waSiswa_(me.k, me.a);
   return { wa: tampilWA_(s2.wa), verif: !!s2.waVerif };
 }
@@ -1158,4 +1165,63 @@ function apiAdminImporWA(d, tok) {
     });
   }
   return { berhasil: berhasil, gagal: gagal.sort(function (a, b) { return a.baris - b.baris; }) };
+}
+
+// ---------- NOTIFIKASI NOMOR WA BARU ----------
+var PORTAL_URL = 'https://pambudi7-create.github.io/portal-remidi/';
+
+/** Alamat email penerima notifikasi: pengaturan EMAIL_NOTIF, atau email akun pemilik portal. "-" = mati. */
+function emailNotif_() {
+  var e = String(cfg_().EMAIL_NOTIF || '').trim();
+  if (e === '-') return '';
+  if (e) return e;
+  try { return Session.getEffectiveUser().getEmail() || ''; } catch (err) { return ''; }
+}
+
+/** Email ke guru: ada siswa yang mengisi/mengganti nomor WA. Berisi tautan WhatsApp siap kirim kode. Gagal → diabaikan. */
+function kirimNotifWA_(n) {
+  var to = emailNotif_();
+  if (!to) return;
+  try {
+    var nama = n.panggilan || n.nama;
+    var pesan = 'Halo ' + nama + ', ini Pak Puguh.\nKode verifikasi WhatsApp Portal Remidi kamu: *' + n.kode + '*\n\n'
+      + 'Buka ' + PORTAL_URL + ' lalu masukkan kode ini di beranda. Terima kasih.';
+    var link = 'https://wa.me/' + n.wa + '?text=' + encodeURIComponent(pesan);
+    var tampil = tampilWA_(n.wa);
+    var judul = (n.lama ? 'Nomor WA diganti: ' : 'Nomor WA baru: ') + n.nama + ' (' + n.kelas + '/' + n.absen + ')';
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f2937">'
+      + '<p><b>' + esc(n.nama) + '</b> (' + esc(n.kelas) + ', no. absen ' + n.absen + ') '
+      + (n.lama ? 'mengganti nomor WhatsApp dari ' + esc(tampilWA_(n.lama)) + ' menjadi' : 'mengisi nomor WhatsApp') + ':</p>'
+      + '<p style="font-size:22px;font-weight:bold;margin:6px 0 14px">' + esc(tampil) + '</p>'
+      + '<p>Kode verifikasinya: <b style="font-size:18px">' + esc(n.kode) + '</b></p>'
+      + '<p><a href="' + link + '" style="display:inline-block;background:#16a34a;color:#fff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold">Kirim kode lewat WhatsApp</a></p>'
+      + '<p style="color:#6b7280;font-size:13px">Tombol di atas membuka WhatsApp ke nomor siswa dengan pesan berisi kode. Setelah siswa memasukkan kodenya di portal, nomornya otomatis terverifikasi.<br>'
+      + 'Kalau nomornya mencurigakan, buka admin → Verifikasi WA → Minta isi ulang.<br>'
+      + 'Notifikasi ini bisa dimatikan di admin → Pengaturan (isi email notifikasi dengan tanda -).</p></div>';
+    MailApp.sendEmail({
+      to: to, subject: judul, htmlBody: html, name: 'Portal Remidi',
+      body: judul + '\nNomor: ' + tampil + '\nKode: ' + n.kode + '\nKirim kode: ' + link
+    });
+  } catch (err) { console.warn('Notifikasi WA gagal: ' + err); }
+}
+
+/** Admin: nomor yang diisi/diganti siswa setelah waktu `sejak` ('yyyy-MM-dd HH:mm:ss'), terbaru dulu. */
+function apiAdminCekWABaru(d, tok) {
+  admin_(tok);
+  var sejak = String(d.sejak || '');
+  var sh = kodeSheet_(), last = sh.getLastRow(), out = [];
+  if (last >= 2) {
+    sh.getRange(2, 1, last - 1, 7).getDisplayValues().forEach(function (r) {
+      if (r[0] && r[6] === 'siswa' && String(r[5]) > sejak) out.push({ kelas: norm_(r[0]), absen: parseInt(r[1], 10), nama: r[2], wa: tampilWA_(String(r[3])), waktu: String(r[5]) });
+    });
+  }
+  out.sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; });
+  return { sekarang: now_(), baru: out };
+}
+
+/** Jalankan sekali dari editor Apps Script untuk memberi izin kirim email dan mengirim email uji. */
+function tesNotifikasiWA() {
+  kirimNotifWA_({ kelas: 'VII A', absen: 0, nama: 'CONTOH SISWA (uji notifikasi)', panggilan: 'Contoh', wa: '6281234567890', lama: '', kode: '1234' });
+  Logger.log('Email uji dikirim ke: ' + emailNotif_());
 }
