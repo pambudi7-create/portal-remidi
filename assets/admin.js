@@ -4,6 +4,10 @@
   const { $, $$, esc, store, api, toast, math, loading, setBusy, viewer, confirmBox, fileToBase64, tglIndo, tglJam } = window.U;
   const view = $('#view');
   const KEY = 'remidi_admin';
+  // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
+  const VERSI = '27';
+  const kaki = document.querySelector('.site-foot');
+  if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
   const A = {
     token: (store.get(KEY) || {}).token || '',
@@ -494,7 +498,7 @@
     $('#rs').onchange = e => set('rStat', e.target.value);
     $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
     if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
-    $('#xls').onclick = () => ekspor(rows);
+    $('#xls').onclick = () => ekspor(rows, f);
     $('#salinWa').onclick = async () => {
       const teks = teksWa(rows, f);
       try { await navigator.clipboard.writeText(teks); toast(`Daftar ${rows.length} siswa tersalin. Tinggal tempel di WhatsApp.`); }
@@ -527,12 +531,20 @@
    * - Satu sheet per kelas: judul, header bertingkat per asesmen, warna status, nilai di bawah KKTP merah.
    * - Link Foto: tautan foto pekerjaan yang bisa diklik.
    */
-  function ekspor(rows) {
+  function ekspor(rows, f = {}) {
     if (!window.XLSX) { toast('Pustaka Excel belum termuat. Periksa koneksi.', true); return; }
     if (!rows.length) { toast('Tidak ada data untuk diekspor.', true); return; }
     const K = A.data.kktp;
     const semester = String(A.data.pengaturan.SEMESTER || '');
-    const tglUnduh = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const kini = new Date();
+    const tglUnduh = kini.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const jamUnduh = kini.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.');
+    const aFilter = f.rAses ? (A.data.asesmen.find(a => a.id === f.rAses) || {}) : null;
+    const ketFilter = [
+      f.rKelas || 'Semua kelas',
+      aFilter ? `${aFilter.jenjang} ${aFilter.nama}` : 'Semua asesmen',
+      f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].label : 'Semua status'
+    ];
     const enc = XLSX.utils.encode_cell;
 
     // ---- gaya ----
@@ -563,7 +575,7 @@
     // Judul + subjudul di atas tabel (digabung selebar tabel)
     function kepala(ws, merges, judul, lebar) {
       ws[enc({ r: 0, c: 0 })] = sel(judul, gaya({ bold: true, sz: 15, warna: W.judul, garis: false }));
-      ws[enc({ r: 1, c: 0 })] = sel(`Semester ${semester}  ·  KKTP ${K}  ·  Diunduh ${tglUnduh}`, gaya({ italic: true, sz: 10, warna: W.abuT, garis: false }));
+      ws[enc({ r: 1, c: 0 })] = sel(`Filter: ${ketFilter.join(' · ')}   |   Semester ${semester}  ·  KKTP ${K}  ·  Diunduh ${tglUnduh} pukul ${jamUnduh}`, gaya({ italic: true, sz: 10, warna: W.abuT, garis: false }));
       merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: lebar - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: lebar - 1 } });
     }
 
@@ -691,8 +703,9 @@
       XLSX.utils.book_append_sheet(wb, ws, 'Link Foto');
     }
 
-    const sem = semester.replace(/[\/\\]/g, '-');
-    XLSX.writeFile(wb, `Rekap Remidi ${sem} ${A.data.hariIni}.xlsx`);
+    // Nama file memuat filter + jam unduh, supaya tiap ekspor punya nama berbeda.
+    const aman = t => String(t).replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+    XLSX.writeFile(wb, aman(`Rekap Remidi - ${ketFilter.join(' - ')} - ${A.data.hariIni} ${jamUnduh}`) + '.xlsx');
   }
 
   // ------------------------------------------------------------
