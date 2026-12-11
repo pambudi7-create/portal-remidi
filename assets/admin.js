@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '33';
+  const VERSI = '34';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -190,43 +190,100 @@
     ['nilai', 'Impor Nilai'], ['wa', 'Verifikasi WA'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
   ];
   // ------------------------------------------------------------
-  // PEMBERITAHUAN NOMOR WA BARU (dicek tiap menit selama admin terbuka)
+  // POP-UP NOMOR WA YANG PERLU DIVALIDASI (dicek tiap menit selama admin terbuka)
   // ------------------------------------------------------------
-  const KEY_WA_LIHAT = 'remidi_admin_wa_lihat'; // waktu server terakhir daftar nomor baru ditandai "sudah dilihat"
-  let pantauJalan = false, pantauTimer = null;
-  async function cekWABaru() {
+  const KEY_POPUP = 'remidi_admin_popup_wa'; // nomor yang sudah pernah dimunculkan di pop-up (per tab browser)
+  let pantauJalan = false;
+  const kunciPerlu = x => `${x.kelas}|${x.absen}`;
+  /** Nomor yang belum terverifikasi DAN belum dikirimi kode dari perangkat ini. */
+  const perluKirim = () => {
+    const terkirim = store.get(KEY_WA_KIRIM, {}) || {};
+    return (A.waPerlu || []).filter(x => terkirim[kunciPerlu(x)] !== x.kode);
+  };
+  function perbaruiBadge() {
+    const tab = document.querySelector('.tab[data-t="wa"]');
+    if (!tab) return;
+    const n = perluKirim().length, c = tab.querySelector('.count');
+    if (n) { if (c) c.textContent = n; else tab.insertAdjacentHTML('beforeend', `<span class="count" title="Nomor WA perlu divalidasi">${n}</span>`); }
+    else if (c) c.remove();
+  }
+  async function cekWAPerlu() {
     if (!A.token || document.hidden) return;
-    let sejak = store.get(KEY_WA_LIHAT, '');
     try {
-      const r = await api('adminCekWABaru', { sejak: sejak || '9999' }, A.token, 1);
-      if (!sejak) { store.set(KEY_WA_LIHAT, r.sekarang); A.waBaru = []; return; } // pertama kali: mulai dari sekarang
-      const lama = new Set((A.waBaru || []).map(x => `${x.kelas}|${x.absen}|${x.waktu}`));
-      const datang = r.baru.filter(x => !lama.has(`${x.kelas}|${x.absen}|${x.waktu}`));
-      A.waBaru = r.baru;
-      if (datang.length && A.waBaruSiap) {
-        const teks = datang.length === 1 ? `Nomor WA baru: ${datang[0].nama} (${datang[0].kelas})` : `${datang.length} nomor WA baru dari siswa`;
-        toast(teks);
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try { new Notification('Portal Remidi', { body: datang.map(x => `${x.nama} (${x.kelas}) · ${x.wa}`).join('\n'), tag: 'wa-baru' }); } catch (e) { }
-        }
-        A.wa = null; // daftar nomor dimuat ulang supaya nomor baru tampil
+      const r = await api('adminCekWABaru', {}, A.token, 1);
+      A.waPerlu = r.perlu;
+      perbaruiBadge();
+      let dilihat = [];
+      try { dilihat = JSON.parse(sessionStorage.getItem(KEY_POPUP) || '[]'); } catch (e) { }
+      const baru = perluKirim().filter(x => !dilihat.includes(`${kunciPerlu(x)}|${x.kode}`));
+      if (baru.length && !document.querySelector('.modal')) {
+        if (A.wa) A.wa = null; // daftar di tab Verifikasi WA dimuat ulang supaya nomor baru tampil
+        popupWA();
+        sessionStorage.setItem(KEY_POPUP, JSON.stringify([...new Set([...dilihat, ...perluKirim().map(x => `${kunciPerlu(x)}|${x.kode}`)])]));
       }
-      A.waBaruSiap = true;
-      const tab = document.querySelector('.tab[data-t="wa"]');
-      if (tab) {
-        const c = tab.querySelector('.count');
-        if (A.waBaru.length) { if (c) c.textContent = A.waBaru.length; else tab.insertAdjacentHTML('beforeend', `<span class="count">${A.waBaru.length}</span>`); }
-        else if (c) c.remove();
-      }
-      if (datang.length && A.tab === 'wa' && !document.querySelector('.modal')) tabWA();
     } catch (e) { if (String(e.message).indexOf('SESI_HABIS') >= 0) gagal(e); }
   }
   function mulaiPantau() {
     if (pantauJalan) return;
     pantauJalan = true;
-    cekWABaru();
-    pantauTimer = setInterval(cekWABaru, 60000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) cekWABaru(); });
+    cekWAPerlu();
+    setInterval(cekWAPerlu, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) cekWAPerlu(); });
+  }
+  /** Pop-up daftar nomor yang perlu divalidasi, dengan tombol Kirim kode dan Tandai valid. */
+  function popupWA() {
+    const portal = location.href.replace(/admin\.html.*$/, '');
+    const list = perluKirim();
+    if (!list.length) return;
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="pwT" style="max-width:620px">
+      <h2 id="pwT" style="margin-top:0">${list.length} nomor WhatsApp perlu divalidasi</h2>
+      <p class="small muted">Siswa berikut sudah mengisi nomor WA. Tekan <b>Kirim kode</b>: WhatsApp terbuka dengan pesan berisi kode verifikasi, tinggal tekan kirim.
+        Setelah siswa memasukkan kodenya di portal, nomornya otomatis tervalidasi.</p>
+      <div class="table-wrap" style="max-height:52vh;overflow:auto"><table class="tbl">
+        <tbody>${list.map((x, i) => `<tr data-r="${i}">
+          <td><b>${esc(x.nama)}</b><div class="tiny muted">${esc(x.kelas)} · No. ${x.absen}${x.waktu ? ` · ${esc(tglJam(x.waktu.slice(0, 16)) || x.waktu)}` : ''}</div></td>
+          <td class="num">${esc(x.wa)}<div class="tiny muted">kode <b>${esc(x.kode)}</b></div></td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn btn-primary btn-sm" data-pk="${i}">Kirim kode</button>
+            <button class="btn btn-ghost btn-sm" data-pv="${i}" title="Nomor sudah Bapak/Ibu pastikan benar">Tandai valid</button></td></tr>`).join('')}</tbody></table></div>
+      <div class="row mt" style="gap:10px;flex-wrap:wrap">
+        <button class="btn btn-accent grow" id="pwBuka">Buka Verifikasi WA</button>
+        <button class="btn btn-ghost" data-close>Nanti saja</button>
+      </div>
+    </div>`;
+    document.body.appendChild(m);
+    const tutup = () => { m.remove(); perbaruiBadge(); };
+    $('[data-close]', m).onclick = tutup;
+    m.addEventListener('click', e => { if (e.target === m) tutup(); });
+    $('#pwBuka', m).onclick = () => { tutup(); A.f.wKelas = ''; A.f.wStat = 'belum'; A.tab = 'wa'; store.set('remidi_admin_tab', 'wa'); render(); };
+    $$('[data-pk]', m).forEach(b => b.onclick = () => {
+      const x = list[+b.dataset.pk];
+      const s = (A.wa || []).find(y => y.kelas === x.kelas && y.absen === x.absen);
+      const sapa = (s && s.panggilan) || x.nama.split(' ')[0].replace(/^(.)(.*)$/, (_, a, r) => a + r.toLowerCase());
+      const pesan = `Halo ${sapa}, ini Pak Puguh.\nKode verifikasi WhatsApp Portal Remidi kamu: *${x.kode}*\n\nBuka ${portal} lalu masukkan kode ini di beranda. Terima kasih.`;
+      window.open(`https://wa.me/${x.wa62}?text=${encodeURIComponent(pesan)}`, '_blank', 'noopener');
+      const terkirim = store.get(KEY_WA_KIRIM, {}) || {};
+      terkirim[kunciPerlu(x)] = x.kode;
+      store.set(KEY_WA_KIRIM, terkirim);
+      b.textContent = 'Terkirim ✓'; b.className = 'btn btn-ghost btn-sm';
+      perbaruiBadge();
+    });
+    $$('[data-pv]', m).forEach(b => b.onclick = async () => {
+      const x = list[+b.dataset.pv];
+      setBusy(b, true);
+      try {
+        await api('adminTandaiWA', { kelas: x.kelas, absen: x.absen }, A.token);
+        A.waPerlu = (A.waPerlu || []).filter(y => kunciPerlu(y) !== kunciPerlu(x));
+        const s = (A.wa || []).find(y => y.kelas === x.kelas && y.absen === x.absen);
+        if (s) { const t = new Date(), p2 = v => String(v).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; }
+        $(`[data-r="${b.dataset.pv}"]`, m).remove();
+        toast(`Nomor ${x.nama} ditandai valid.`);
+        perbaruiBadge();
+        if (!$('[data-r]', m)) tutup();
+      } catch (e) { gagal(e); setBusy(b, false); }
+    });
   }
 
   function render() {
@@ -241,7 +298,7 @@
         </div>
       </div>
       <nav class="tabs" role="tablist">
-        ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}${k === 'wa' && A.waBaru && A.waBaru.length ? `<span class="count" title="Nomor WA baru dari siswa">${A.waBaru.length}</span>` : ''}</button>`).join('')}
+        ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}${k === 'wa' && perluKirim().length ? `<span class="count" title="Nomor WA perlu divalidasi">${perluKirim().length}</span>` : ''}</button>`).join('')}
       </nav>
       <section id="tabBody"></section>`;
     $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); if (A.basi && !jumlahQ()) segarkanDiam(); else render(); });
@@ -1400,17 +1457,7 @@
         <button class="btn btn-ghost btn-sm" data-wa="valid" data-i="${i}" title="Nomor sudah Bapak/Ibu pastikan benar">Tandai valid</button> ${isi} ${ulang}`;
     };
 
-    const baru = A.waBaru || [];
-    const izinNotif = 'Notification' in window ? Notification.permission : 'unsupported';
     body.innerHTML = `
-      ${baru.length ? `<div class="notice ok" style="margin-bottom:14px">
-        <b>${baru.length} nomor baru dari siswa</b> sejak terakhir dilihat:
-        <ul style="margin:6px 0 8px;padding-left:20px">${baru.slice(0, 12).map(x => `<li>${esc(x.nama)} (${esc(x.kelas)}/${x.absen}) · <span class="num">${esc(x.wa)}</span> <span class="tiny muted">${esc(tglJam(x.waktu.slice(0, 16)) || x.waktu)}</span></li>`).join('')}${baru.length > 12 ? `<li>… dan ${baru.length - 12} lainnya</li>` : ''}</ul>
-        <button class="btn btn-primary btn-sm" id="wBaruKirim">Tampilkan yang perlu dikirimi kode</button>
-        <button class="btn btn-ghost btn-sm" id="wBaruOk">Tandai sudah dilihat</button>
-      </div>` : ''}
-      ${izinNotif === 'default' ? `<div class="notice small" style="margin-bottom:14px">Ingin muncul pemberitahuan di komputer saat ada nomor baru (selama halaman admin terbuka)?
-        <button class="link-btn small" id="wIzin">Aktifkan pemberitahuan</button></div>` : ''}
       <div class="filters">
         <select class="input" id="wk" aria-label="Filter kelas">${optKelas(f.wKelas || '')}</select>
         <div class="spacer grow"></div>
@@ -1443,16 +1490,6 @@
       </details>`;
 
     const set = (k, v) => { f[k] = v; tabWA(); };
-    if ($('#wBaruOk')) $('#wBaruOk').onclick = async () => {
-      try { const r = await api('adminCekWABaru', { sejak: '9999' }, A.token); store.set(KEY_WA_LIHAT, r.sekarang); } catch (e) { }
-      A.waBaru = []; render();
-    };
-    if ($('#wBaruKirim')) $('#wBaruKirim').onclick = () => { f.wKelas = ''; set('wStat', 'belum'); };
-    if ($('#wIzin')) $('#wIzin').onclick = async () => {
-      const r = await Notification.requestPermission();
-      toast(r === 'granted' ? 'Pemberitahuan aktif.' : 'Pemberitahuan tidak diizinkan browser.', r !== 'granted');
-      tabWA();
-    };
     $('#wk').onchange = e => set('wKelas', e.target.value);
     $$('[data-ws]').forEach(b => b.onclick = () => set('wStat', f.wStat === b.dataset.ws ? '' : b.dataset.ws));
     $('#wMuat').onclick = () => { A.wa = null; tabWA(); };
@@ -1462,6 +1499,7 @@
       terkirim[key(s)] = s.kode;
       store.set(KEY_WA_KIRIM, terkirim);
       tabWA();
+      perbaruiBadge();
     };
     $('#wNext').onclick = () => { if (antre[0]) kirim(antre[0]); };
     $$('[data-wa]').forEach(b => b.onclick = async () => {
@@ -1471,7 +1509,7 @@
       if (b.dataset.wa === 'valid') {
         if (!await confirmBox({ title: 'Tandai nomor valid?', body: `${esc(s.nama)} · ${esc(s.wa)}<br>Gunakan jika Bapak/Ibu sudah memastikan nomor ini benar milik siswa.`, ok: 'Tandai valid' })) return;
         setBusy(b, true);
-        try { await api('adminTandaiWA', { kelas: s.kelas, absen: s.absen }, A.token); const t = new Date(), p2 = x => String(x).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; toast('Ditandai terverifikasi.'); tabWA(); }
+        try { await api('adminTandaiWA', { kelas: s.kelas, absen: s.absen }, A.token); const t = new Date(), p2 = x => String(x).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; A.waPerlu = (A.waPerlu || []).filter(y => kunciPerlu(y) !== key(s)); toast('Ditandai terverifikasi.'); tabWA(); perbaruiBadge(); }
         catch (e) { gagal(e); setBusy(b, false); }
       }
       if (b.dataset.wa === 'ulang') {
@@ -1557,8 +1595,6 @@
           <div class="field"><label class="lbl">KKTP</label><input class="input" name="KKTP" type="number" min="0" max="100" value="${esc(p.KKTP)}"></div>
           <div class="field"><label class="lbl">Nomor WA guru (format 62...)</label><input class="input" name="WA_GURU" value="${esc(p.WA_GURU)}"></div>
           <div class="field"><label class="lbl">Daftar kelas (pisahkan dengan koma)</label><input class="input" name="KELAS" value="${esc(p.KELAS)}"></div>
-          <div class="field"><label class="lbl">Email notifikasi nomor WA baru</label><input class="input" name="EMAIL_NOTIF" type="text" inputmode="email" placeholder="kosong = email akun pemilik portal" value="${esc(p.EMAIL_NOTIF || '')}">
-            <div class="tiny">Setiap ada siswa yang mengisi atau mengganti nomor WA, email terkirim ke alamat ini (muncul di aplikasi Gmail HP). Isi tanda <b>-</b> untuk mematikan.</div></div>
           <button class="btn btn-primary" id="bs">Simpan pengaturan</button>
         </form>
       </div>
