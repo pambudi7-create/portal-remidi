@@ -248,7 +248,7 @@
     if (S.info) $('#appName').textContent = S.info.nama;
     // d.kontak hanya ada di backend versi baru; tanpa itu fitur WA dilewati.
     const kontak = d.kontak || { wa: '', verif: true };
-    if (d.kontak && !kontak.wa && !S.sesi.guru) { showIsiWA(); return; }
+    if (d.kontak && !kontak.wa && !S.sesi.guru) { showIsiWA('', kontak.otomatis); return; }
     const sapa = (S.sesi.siswa && S.sesi.siswa.panggilan) || d.siswa.nama.split(' ')[0];
     const PERLU = ['REMIDI', 'DITOLAK', 'DRAF'];
     const perlu = d.asesmen.filter(a => PERLU.includes(a.status));
@@ -332,20 +332,27 @@
     if (k.verif) return `<p class="wa-line small muted">WhatsApp <b class="num">${esc(k.wa)}</b> <span class="wa-ok">✓ terverifikasi</span> · <a class="link-btn small" href="${waLink(`Halo Pak Puguh, saya ${S.sesi.siswa.nama}, kelas ${S.sesi.siswa.kelas} no. absen ${S.sesi.siswa.absen}. Nomor WhatsApp saya sudah ganti. Mohon dibuka agar saya bisa mengisi nomor baru. Terima kasih.`)}" target="_blank" rel="noopener">Nomor ganti? Hubungi Pak Puguh</a></p>`;
     return `<section class="card wa-card" aria-labelledby="waT">
         <h2 class="wa-title" id="waT">Verifikasi nomor WhatsApp</h2>
-        <p class="small">Pak Puguh akan mengirim <b>kode 4 angka</b> ke WhatsApp <b class="num">${esc(k.wa)}</b>. Masukkan kodenya di sini.</p>
+        <p class="small">${k.otomatis ? '<b>Kode 4 angka</b> dikirim otomatis' : 'Pak Puguh akan mengirim <b>kode 4 angka</b>'} ke WhatsApp <b class="num">${esc(k.wa)}</b>. Masukkan kodenya di sini.</p>
         <form class="wa-form" id="waForm" novalidate>
           <label class="sr-only" for="waKode">Kode verifikasi</label>
           <input class="input wa-kode num" id="waKode" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="••••" pattern="[0-9]{4}">
           <button class="btn btn-primary" id="waCek" type="submit">Verifikasi</button>
         </form>
         <p class="small field-err" id="waErr" role="alert"></p>
-        <p class="tiny muted">Belum menerima kode? Tidak apa-apa, kamu tetap bisa mengerjakan remidi. Nomornya salah? <button type="button" class="link-btn tiny" id="waGanti">Ganti nomor</button></p>
+        <p class="tiny muted">Belum menerima kode? Tidak apa-apa, kamu tetap bisa mengerjakan remidi. ${k.otomatis ? '<button type="button" class="link-btn tiny" id="waUlangKode">Kirim ulang kode</button> · ' : ''}Nomornya salah? <button type="button" class="link-btn tiny" id="waGanti">Ganti nomor</button></p>
       </section>`;
   }
 
   function pasangWA(k) {
     const g = $('#waGanti');
-    if (g) g.onclick = () => showIsiWA(k.wa);
+    if (g) g.onclick = () => showIsiWA(k.wa, k.otomatis);
+    const u = $('#waUlangKode');
+    if (u) u.onclick = async () => {
+      u.disabled = true;
+      try { pesanKirim(await api('simpanWA', { nomor: k.wa }, S.sesi.token)); }
+      catch (er) { if (sesiHabis(er)) return; $('#waErr').textContent = er.message; }
+      u.disabled = false;
+    };
     const f = $('#waForm');
     if (!f) return;
     const inp = $('#waKode');
@@ -367,8 +374,19 @@
     };
   }
 
+  /** Beri tahu siswa hasil pengiriman kode setelah nomor disimpan. */
+  function pesanKirim(r) {
+    const teks = {
+      terkirim: 'Kode verifikasi sudah dikirim ke WhatsApp-mu.',
+      tunggu: 'Kode baru saja dikirim. Tunggu 1 menit sebelum meminta lagi.',
+      batas: 'Batas kirim kode hari ini sudah habis. Pak Puguh akan mengirimnya.',
+      gagal: 'Nomor tersimpan. Kode akan dikirim Pak Puguh.'
+    }[r && r.kirim];
+    toast(teks || 'Nomor WhatsApp tersimpan.');
+  }
+
   /** Layar isi nomor WhatsApp. Wajib saat nomor belum ada; `lama` terisi saat siswa mengganti nomor. */
-  function showIsiWA(lama = '') {
+  function showIsiWA(lama = '', otomatis = false) {
     $('#btnLogout').hidden = false;
     const ganti = !!lama;
     const nama = (S.sesi.siswa && (S.sesi.siswa.panggilan || S.sesi.siswa.nama.split(' ')[0])) || '';
@@ -385,7 +403,7 @@
           <div class="field">
             <label class="lbl" for="waNo">Nomor WhatsApp</label>
             <input class="input num" id="waNo" type="tel" inputmode="tel" autocomplete="tel" placeholder="Contoh: 081234567890" value="${esc(lama)}" required>
-            <div class="tiny muted" style="margin-top:6px">Setelah ini Pak Puguh akan mengirim kode verifikasi ke nomor tersebut.</div>
+            <div class="tiny muted" style="margin-top:6px">${otomatis ? 'Setelah ini kode verifikasi dikirim otomatis ke nomor tersebut.' : 'Setelah ini Pak Puguh akan mengirim kode verifikasi ke nomor tersebut.'}</div>
           </div>
           <p class="small field-err" id="waIsiErr" role="alert"></p>
           <button class="btn btn-primary btn-block btn-lg" id="waSimpan" type="submit">Simpan nomor${ICON.arrow}</button>
@@ -402,8 +420,7 @@
       const btn = $('#waSimpan');
       setBusy(btn, true, 'Menyimpan...');
       try {
-        await api('simpanWA', { nomor: inp.value }, S.sesi.token);
-        toast('Nomor WhatsApp tersimpan.');
+        pesanKirim(await api('simpanWA', { nomor: inp.value }, S.sesi.token));
         showBeranda();
       } catch (er) {
         if (sesiHabis(er)) return;

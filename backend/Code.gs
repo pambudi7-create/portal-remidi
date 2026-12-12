@@ -91,7 +91,9 @@ var ROUTES = {
   adminKirimWA: apiAdminKirimWA,
   adminSimpanFonnte: apiAdminSimpanFonnte,
   adminTesFonnte: apiAdminTesFonnte,
-  adminSimpanTemplate: apiAdminSimpanTemplate
+  adminSimpanTemplate: apiAdminSimpanTemplate,
+  adminPeriksaWA: apiAdminPeriksaWA,
+  adminSimpanKodeOtomatis: apiAdminSimpanKodeOtomatis
 };
 
 function out_(obj) {
@@ -444,6 +446,7 @@ function apiBeranda(d, tok) {
   });
   var kontak = { wa: '', verif: false };
   try { var sw = waSiswa_(me.k, me.a); kontak = { wa: tampilWA_(sw.wa), verif: !!(sw.wa && sw.waVerif) }; } catch (e) { }
+  kontak.otomatis = !!kodeOtomatis_();
   return { siswa: { kelas: me.k, absen: me.a, nama: me.n }, kktp: K, semester: c.SEMESTER, asesmen: list, wa: c.WA_GURU, kontak: kontak, waktuServer: Date.now() };
 }
 
@@ -1014,8 +1017,8 @@ function kodeMap_() {
   var sh = kodeSheet_(), o = {};
   var last = sh.getLastRow();
   if (last < 2) return o;
-  sh.getRange(2, 1, last - 1, 5).getDisplayValues().forEach(function (r, i) {
-    if (r[0]) o[norm_(r[0]) + '|' + parseInt(r[1], 10)] = { row: i + 2, wa: String(r[3]), kode: String(r[4]) };
+  sh.getRange(2, 1, last - 1, 7).getDisplayValues().forEach(function (r, i) {
+    if (r[0]) o[norm_(r[0]) + '|' + parseInt(r[1], 10)] = { row: i + 2, wa: String(r[3]), kode: String(r[4]), oto: r[6] === 'otomatis' };
   });
   return o;
 }
@@ -1051,17 +1054,134 @@ function waSiswa_(kelas, absen) {
 function apiSimpanWA(d, tok) {
   var me = siswa_(tok);
   var wa = normWA_(d.nomor);
+  var key = me.k + '|' + me.a;
+  var token = kodeOtomatis_();   // '' bila kirim kode otomatis dimatikan
+  if (token) {
+    var awal = waSiswa_(me.k, me.a);
+    if (!(awal.wa && awal.waVerif)) {
+      cekBatas_('nomor_' + key, 8);
+      catatGagal_('nomor_' + key); // batasi percobaan: tiap percobaan memanggil Fonnte
+      if (terdaftarWA_(token, wa) === false) {
+        throw new Error('Nomor ' + tampilWA_(wa) + ' tidak terdaftar di WhatsApp. Periksa lagi, lalu tulis nomor yang benar.');
+      }
+    }
+  }
+  var antre = null, status = '';
   lock_(function () {
     var s = waSiswa_(me.k, me.a);
     if (s.wa === wa && s.waVerif) return; // nomor sama & sudah terverifikasi: tidak ada yang berubah
     // Nomor yang sudah terverifikasi hanya bisa diganti lewat guru (tombol "Minta isi ulang" di admin).
     if (s.wa && s.waVerif) throw new Error('Nomor WhatsApp-mu sudah terverifikasi. Untuk menggantinya, hubungi Pak Puguh.');
-    if (s.wa === wa && kodeMap_()[me.k + '|' + me.a]) return; // nomor sama dikirim ulang: tidak ada yang baru
-    ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, wa: wa, verif: '' }]);
-    simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa, sumber: 'siswa' }]);
+    var ada = kodeMap_()[key], kode;
+    if (s.wa === wa && ada && ada.wa === wa) {
+      kode = ada.kode;   // nomor sama dikirim ulang: kodenya tetap
+    } else {
+      ssoTulisWA_([{ kelasSSO: kelasSSO_(me.k), absen: me.a, wa: wa, verif: '' }]);
+      kode = simpanKode_([{ kelas: me.k, absen: me.a, nama: me.n, wa: wa, sumber: 'siswa' }])[key];
+    }
+    if (!token) return;
+    status = jatahKode_(key);
+    if (!status) antre = { kode: kode, panggilan: s.panggilan || me.n };
   });
+  if (antre) status = kirimKode_(token, me, wa, antre);
   var s2 = waSiswa_(me.k, me.a);
-  return { wa: tampilWA_(s2.wa), verif: !!s2.waVerif };
+  return { wa: tampilWA_(s2.wa), verif: !!s2.waVerif, kirim: status };
+}
+
+// ---------- KODE VERIFIKASI OTOMATIS ----------
+var KODE_OTO = {
+  perSiswa: 3,    // paling banyak kirim kode per siswa per hari
+  perHari: 100,   // paling banyak kirim kode seluruh siswa per hari
+  jedaDetik: 60   // jarak minimal antar kiriman untuk siswa yang sama
+};
+
+/** Token Fonnte bila kirim kode otomatis dinyalakan, selain itu ''. */
+function kodeOtomatis_() {
+  return PropertiesService.getScriptProperties().getProperty('KODE_OTOMATIS') === '1' ? tokenFonnte_() : '';
+}
+function hitungKode_() {
+  var o = {};
+  try { o = JSON.parse(PropertiesService.getScriptProperties().getProperty('KODE_HITUNG') || '{}'); } catch (e) { }
+  return o.tgl === today_() ? o : { tgl: today_(), total: 0, per: {} };
+}
+/** Ambil satu jatah kirim (panggil di dalam lock_). '' = boleh kirim; selain itu alasan tidak dikirim. */
+function jatahKode_(key) {
+  var c = CacheService.getScriptCache();
+  if (c.get('kodejeda_' + key)) return 'tunggu';
+  var h = hitungKode_();
+  if ((h.per[key] || 0) >= KODE_OTO.perSiswa || h.total >= KODE_OTO.perHari) return 'batas';
+  h.per[key] = (h.per[key] || 0) + 1;
+  h.total++;
+  PropertiesService.getScriptProperties().setProperty('KODE_HITUNG', JSON.stringify(h));
+  c.put('kodejeda_' + key, '1', KODE_OTO.jedaDetik);
+  return '';
+}
+/** Kirim kode lewat Fonnte dan catat di "Log WA" (kodenya sendiri tidak dicatat). */
+function kirimKode_(token, me, wa, antre) {
+  var pesan = 'Halo ' + antre.panggilan + ', ini pesan otomatis dari Portal Remidi Matematika (Pak Puguh).\n' +
+    'Kode verifikasi WhatsApp kamu: *' + antre.kode + '*\n\n' +
+    'Masukkan kode ini di beranda portal.\nKalau kamu bukan orang yang dimaksud, abaikan pesan ini.';
+  var body = kirimFonnte_(token, { target: wa, message: pesan, countryCode: '0' });
+  var ok = body.status === true || body.Status === true;
+  try {
+    lock_(function () {
+      var sh = logSheet_();
+      // Status sengaja bukan 'TERKIRIM' agar tidak dihitung sebagai "sudah diingatkan".
+      sh.getRange(sh.getLastRow() + 1, 1, 1, 9).setNumberFormat('@').setValues([[now_(), me.k, String(me.a), me.n, wa, 'Kode verifikasi',
+        ok ? 'KODE TERKIRIM' : 'KODE GAGAL', ok ? String(body.detail || '') : String(body.reason || 'gagal'), ok ? String([].concat(body.id || [])[0] || '') : '']]);
+      if (ok) {
+        var m = kodeMap_()[me.k + '|' + me.a];
+        if (m && m.wa === wa) kodeSheet_().getRange(m.row, 7).setValue('otomatis');
+      }
+    });
+  } catch (e) { }
+  return ok ? 'terkirim' : 'gagal';
+}
+
+// ---------- CEK NOMOR TERDAFTAR DI WHATSAPP ----------
+/** Tanya Fonnte nomor mana yang tidak terdaftar. Mengembalikan daftar "62..." atau null bila tidak bisa dicek. */
+function tidakTerdaftar_(token, nomor) {
+  try {
+    var res = UrlFetchApp.fetch('https://api.fonnte.com/validate', {
+      method: 'post', headers: { Authorization: token },
+      payload: { target: nomor.join(','), countryCode: '62' }, muteHttpExceptions: true
+    });
+    var body = JSON.parse(res.getContentText());
+    if (body.status !== true) return null;
+    return [].concat(body.not_registered || []).map(bacaWA_).filter(String);
+  } catch (e) { return null; }
+}
+/** false = pasti tidak terdaftar; true = terdaftar atau tidak bisa dicek (jangan menghalangi siswa). */
+function terdaftarWA_(token, wa) {
+  var t = tidakTerdaftar_(token, [wa]);
+  return !(t && t.indexOf(wa) >= 0);
+}
+
+/** Admin: cek semua nomor yang belum terverifikasi. */
+function apiAdminPeriksaWA(d, tok) {
+  admin_(tok);
+  var token = tokenFonnte_();
+  if (!token) throw new Error('Token Fonnte belum dipasang. Isi di admin, tab Pengaturan.');
+  var kelasAktif = {};
+  cfg_().KELAS_LIST.forEach(function (k) { kelasAktif[kelasSSO_(k)] = norm_(k); });
+  var cek = sso_().filter(function (s) { return kelasAktif[s.kelasSSO] && s.wa && !s.waVerif; }).slice(0, 500);
+  if (!cek.length) return { diperiksa: 0, tidak: [] };
+  var tidak = tidakTerdaftar_(token, cek.map(function (s) { return s.wa; }));
+  if (!tidak) throw new Error('Fonnte tidak bisa memeriksa nomor. Pastikan HP tersambung di dasbor Fonnte, lalu coba lagi.');
+  return {
+    diperiksa: cek.length,
+    tidak: cek.filter(function (s) { return tidak.indexOf(s.wa) >= 0; })
+      .map(function (s) { return { kelas: kelasAktif[s.kelasSSO], absen: s.absen, nama: s.nama, wa: tampilWA_(s.wa) }; })
+  };
+}
+
+/** Admin: nyalakan / matikan kirim kode verifikasi otomatis. */
+function apiAdminSimpanKodeOtomatis(d, tok) {
+  admin_(tok);
+  var props = PropertiesService.getScriptProperties();
+  if (d.aktif && !tokenFonnte_()) throw new Error('Pasang token Fonnte dulu.');
+  if (d.aktif) props.setProperty('KODE_OTOMATIS', '1'); else props.deleteProperty('KODE_OTOMATIS');
+  return { kodeOtomatis: !!d.aktif };
 }
 
 function apiVerifWA(d, tok) {
@@ -1112,6 +1232,7 @@ function apiAdminDaftarWA(d, tok) {
       kelas: s.kelas, absen: s.absen, nama: s.nama, panggilan: s.panggilan,
       wa: tampilWA_(s.wa62), wa62: s.wa62, verif: s.verif || '',
       kode: s.wa62 && !s.verif && k ? k.kode : '',
+      oto: !!(s.wa62 && !s.verif && k && k.oto),
       ganda: s.wa62 ? pemakai[s.wa62].filter(function (x) { return x.indexOf(s.kelas + '/' + s.absen + ' ') !== 0; }) : []
     };
   }).sort(function (a, b) { return a.kelas < b.kelas ? -1 : a.kelas > b.kelas ? 1 : a.absen - b.absen; });
@@ -1188,7 +1309,7 @@ function apiAdminCekWABaru(d, tok) {
     sh.getRange(2, 1, last - 1, 7).getDisplayValues().forEach(function (r) {
       if (!r[0] || !r[4]) return;
       out.push({ kelas: norm_(r[0]), absen: parseInt(r[1], 10), nama: r[2], wa62: String(r[3]), wa: tampilWA_(String(r[3])),
-                 kode: String(r[4]), waktu: String(r[5]), dariSiswa: r[6] === 'siswa' });
+                 kode: String(r[4]), waktu: String(r[5]), oto: r[6] === 'otomatis' });
     });
   }
   out.sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; });
@@ -1242,7 +1363,7 @@ function baruDiingatkan_() {
 function apiAdminStatusFonnte(d, tok) {
   admin_(tok);
   var t = tokenFonnte_();
-  return { aktif: !!t, ujung: t ? t.slice(-4) : '', baru: baruDiingatkan_(), maks: FONNTE.maksSekali, jedaJam: FONNTE.jedaUlangJam, sekarang: now_() };
+  return { aktif: !!t, ujung: t ? t.slice(-4) : '', kodeOtomatis: !!kodeOtomatis_(), kodeHariIni: hitungKode_().total, kodeMaks: KODE_OTO.perHari, baru: baruDiingatkan_(), maks: FONNTE.maksSekali, jedaJam: FONNTE.jedaUlangJam, sekarang: now_() };
 }
 
 /**

@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '43';
+  const VERSI = '44';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -218,7 +218,7 @@
   /** Nomor yang belum terverifikasi DAN belum dikirimi kode dari perangkat ini. */
   const perluKirim = () => {
     const terkirim = store.get(KEY_WA_KIRIM, {}) || {};
-    return (A.waPerlu || []).filter(x => terkirim[kunciPerlu(x)] !== x.kode);
+    return (A.waPerlu || []).filter(x => !x.oto && terkirim[kunciPerlu(x)] !== x.kode);
   };
   function perbaruiBadge() {
     const tab = document.querySelector('.tab[data-t="wa"]');
@@ -242,8 +242,8 @@
     A.wa.forEach(s => {
       const x = peta[kunciPerlu(s)];
       if (x) {
-        if (s.wa62 === x.wa62 && s.kode === x.kode && !s.verif) return;
-        Object.assign(s, { wa62: x.wa62, wa: x.wa, kode: x.kode, verif: '' });
+        if (s.wa62 === x.wa62 && s.kode === x.kode && !!s.oto === !!x.oto && !s.verif) return;
+        Object.assign(s, { wa62: x.wa62, wa: x.wa, kode: x.kode, oto: x.oto, verif: '' });
       } else {
         if (!s.kode || s.verif) return;
         Object.assign(s, { verif: sekarang.slice(0, 16), kode: '' }); // siswa sudah memasukkan kodenya
@@ -1609,7 +1609,7 @@
     const portal = location.href.replace(/admin\.html.*$/, '');
     const terkirim = store.get(KEY_WA_KIRIM, {}) || {};
     const key = s => `${s.kelas}|${s.absen}`;
-    const sudahKirim = s => !!s.kode && terkirim[key(s)] === s.kode;
+    const sudahKirim = s => !!s.kode && (s.oto || terkirim[key(s)] === s.kode);
     const grup = s => !s.wa ? 'kosong' : s.verif ? 'ok' : 'belum';
     const GRUP_WA = { kosong: 'Belum isi nomor', belum: 'Belum terverifikasi', ok: 'Terverifikasi' };
     const pesanKode = s => `Halo ${s.panggilan || s.nama}, ini Pak Puguh.\nKode verifikasi WhatsApp Portal Remidi kamu: *${s.kode}*\n\nBuka ${portal} lalu masukkan kode ini di beranda. Terima kasih.`;
@@ -1641,6 +1641,7 @@
         <select class="input" id="wk" aria-label="Filter kelas">${optKelas(f.wKelas || '')}</select>
         <div class="spacer grow"></div>
         <button class="btn btn-ghost btn-sm" id="wMuat">Muat ulang</button>
+        <button class="btn btn-ghost btn-sm" id="wPeriksa" title="Cek nomor yang belum terverifikasi, lewat Fonnte">Periksa nomor di WA</button>
         <button class="btn btn-accent btn-sm" id="wNext" ${antre.length ? '' : 'disabled'}>Kirim kode berikutnya${antre.length ? ` (${antre.length})` : ''}</button>
       </div>
       <div class="stats stats-3">${kartu('kosong', 'accent')}${kartu('belum')}${kartu('ok')}</div>
@@ -1679,6 +1680,30 @@
         if (A.tab === 'wa') tabWA();
         toast('Daftar nomor sudah diperbarui.');
       } catch (er) { gagal(er); setBusy(btn, false); }
+    };
+
+    $('#wPeriksa').onclick = async e => {
+      const btn = e.currentTarget;
+      setBusy(btn, true, 'Memeriksa...');
+      try {
+        const r = await api('adminPeriksaWA', {}, A.token);
+        if (!r.tidak.length) toast(r.diperiksa ? `${r.diperiksa} nomor diperiksa, semuanya terdaftar di WhatsApp.` : 'Tidak ada nomor yang perlu diperiksa.');
+        else if (await confirmBox({
+          title: `${r.tidak.length} nomor tidak terdaftar di WhatsApp`,
+          body: `${r.tidak.map(x => `${esc(x.kelas)}/${x.absen} ${esc(x.nama)} · ${esc(x.wa)}`).join('<br>')}<br><br>Nomor ini dihapus, lalu siswa diminta mengisi ulang saat membuka portal.`,
+          ok: 'Hapus & minta isi ulang', okClass: 'btn-danger'
+        })) {
+          for (const x of r.tidak) await api('adminResetWA', { kelas: x.kelas, absen: x.absen }, A.token);
+          A.waUbah = Date.now();
+          A.waPerlu = (A.waPerlu || []).filter(y => !r.tidak.some(x => kunciPerlu(x) === kunciPerlu(y)));
+          A.wa = await api('adminDaftarWA', {}, A.token);
+          if (A.tab === 'wa') tabWA();
+          perbaruiBadge();
+          toast(`${r.tidak.length} siswa diminta mengisi ulang nomornya.`);
+          return;
+        }
+      } catch (er) { gagal(er); }
+      setBusy(btn, false);
     };
 
     const kirim = s => {
@@ -1841,7 +1866,7 @@ Semangat ya!</pre>
       </div>
       <div class="card">
         <h2>WhatsApp otomatis (Fonnte)</h2>
-        <p class="small muted" style="margin-top:-4px">Dipakai tombol <b>Kirim otomatis</b> di tab Rekap. Token diambil dari dasbor fonnte.com → menu Device. Token disimpan tersembunyi di server, tidak di spreadsheet.</p>
+        <p class="small muted" style="margin-top:-4px">Dipakai tombol <b>Kirim otomatis</b> di tab Rekap dan untuk kode verifikasi otomatis. Token diambil dari dasbor fonnte.com → menu Device. Token disimpan tersembunyi di server, tidak di spreadsheet.</p>
         <div id="fnStatus" class="small muted" style="margin-bottom:12px">Memeriksa…</div>
         <form id="fnF" autocomplete="off">
           <div class="field"><label class="lbl" for="fnT">Token Fonnte</label>
@@ -1852,6 +1877,12 @@ Semangat ya!</pre>
             <button class="btn btn-ghost" type="button" id="fnH" disabled>Hapus token</button>
           </div>
         </form>
+        <label class="row" style="gap:10px;align-items:flex-start;margin-top:16px;cursor:pointer">
+          <input type="checkbox" id="fnKode" disabled style="width:20px;height:20px;flex:none">
+          <span><b>Kirim kode verifikasi otomatis</b><br>
+            <span class="small muted">Saat siswa menyimpan nomor, kode langsung dikirim dari nomor Bapak. Nomor yang tidak terdaftar di WhatsApp ditolak. Maks. 3 kali per siswa per hari.</span></span>
+        </label>
+        <div class="tiny muted" id="fnKodeInfo" style="margin-top:6px"></div>
       </div>
       </div>
       </div>
@@ -1923,6 +1954,17 @@ Semangat ya!</pre>
       $('#fnT').placeholder = st.aktif ? `●●●●●●●● …${st.ujung}  (sudah tersimpan, tidak perlu diisi lagi)` : 'Tempel token dari Fonnte';
       $('label[for="fnT"]').textContent = st.aktif ? 'Ganti token Fonnte (opsional)' : 'Token Fonnte';
       $('#fnS').textContent = st.aktif ? 'Ganti token' : 'Simpan token';
+      $('#fnKode').disabled = !st.aktif;
+      if (!st.aktif) $('#fnKode').checked = false;
+      else if ('kodeOtomatis' in st) $('#fnKode').checked = st.kodeOtomatis;
+      if ('kodeHariIni' in st) $('#fnKodeInfo').textContent = `Kode terkirim otomatis hari ini: ${st.kodeHariIni} dari batas ${st.kodeMaks}.`;
+    };
+    $('#fnKode').onchange = async e => {
+      const el = e.currentTarget, aktif = el.checked;
+      el.disabled = true;
+      try { await api('adminSimpanKodeOtomatis', { aktif }, A.token); toast(aktif ? 'Kode otomatis dinyalakan.' : 'Kode otomatis dimatikan.'); }
+      catch (er) { el.checked = !aktif; gagal(er); }
+      el.disabled = false;
     };
     api('adminStatusFonnte', {}, A.token).then(fnTampil).catch(er => {
       if (gagal(er) || !$('#fnStatus')) return;
