@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '45';
+  const VERSI = '46';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -1406,24 +1406,142 @@
   }
 
   // ------------------------------------------------------------
-  // TAB IMPOR NILAI
+  // TAB NILAI: tabel isian per kelas (cara utama) + tempel dari Excel (banyak kelas sekaligus)
   // ------------------------------------------------------------
+  const drafNilai = {}; // { 'VII A|VII-ASAS': { absen: teks } } isian yang belum disimpan
+  const adaDrafNilai = () => Object.values(drafNilai).some(d => Object.keys(d).length);
+  window.addEventListener('beforeunload', e => { if (adaDrafNilai()) { e.preventDefault(); e.returnValue = ''; } });
+  /** "77,5" → 77.5; null bila bukan angka 0–100. */
+  const angkaNilai = teks => {
+    const t = String(teks).trim().replace(',', '.');
+    const n = /^\d{1,3}(\.\d+)?$/.test(t) ? +t : NaN;
+    return n >= 0 && n <= 100 ? n : null;
+  };
+
   function tabNilai() {
+    const f = A.f;
+    if (!A.data.kelas.includes(f.nKelas)) f.nKelas = A.data.kelas[0] || '';
+    f.nAses = cocokAses(f.nAses, f.nKelas) || (asesKelas(f.nKelas)[0] || {}).id || '';
     $('#tabBody').innerHTML = `
-      <div class="card">
-        <div class="field"><label class="lbl" for="na">Asesmen</label>
-          <select class="input" id="na" style="max-width:360px">${optAses('', false)}</select></div>
+      <div class="filters">
+        <select class="input" id="tk" aria-label="Kelas">${A.data.kelas.map(k => `<option ${f.nKelas === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+        <select class="input" id="ta" aria-label="Asesmen">${optAses(f.nAses, false, f.nKelas)}</select>
+      </div>
+      <div id="tIsi">${loading('Memuat daftar siswa...')}</div>
+      <details class="card mt" id="nLama" ${f.nLamaBuka ? 'open' : ''}>
+        <summary><b>Tempel banyak kelas sekaligus dari Excel</b></summary>
+        <div class="field" style="margin-top:12px"><label class="lbl" for="na">Asesmen</label>
+          <select class="input" id="na" style="max-width:360px">${optAses(f.nAses, false)}</select></div>
         <div class="field"><label class="lbl" for="nt">Tempel data dari Excel</label>
-          <textarea class="input" id="nt" rows="10" placeholder="VII A&#9;1&#9;ALYCIA AURALYA PRISCILIA&#9;80&#10;VII A&#9;2&#9;AQILA SYIFA ARYANI&#9;65"></textarea>
-          <div class="tiny" style="margin-top:6px">Salin kolom <b>Kelas, No. Absen, Nama, Nilai</b> dari Excel lalu tempel di sini (kolom Nama boleh tidak ikut). Nilai boleh memakai koma desimal.</div>
+          <textarea class="input" id="nt" rows="8" placeholder="VII A&#9;1&#9;ALYCIA AURALYA PRISCILIA&#9;80&#10;VII A&#9;2&#9;AQILA SYIFA ARYANI&#9;65"></textarea>
+          <div class="tiny" style="margin-top:6px">Salin kolom <b>Kelas, No. Absen, Nama, Nilai</b> (kolom Nama boleh tidak ikut).</div>
         </div>
         <div id="nPrev"></div>
         <button class="btn btn-primary" id="nGo" disabled>Impor nilai</button>
-      </div>
-      <div class="notice mt small">Cara lain: isi langsung di tab <b>Nilai VII</b> atau <b>Nilai VIII</b> pada
-        <a href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">spreadsheet</a>. Nama kolom harus sama persis dengan nama asesmen.
-        Asesmen baru tampil ke siswa setelah nilainya terisi.</div>`;
+      </details>
+      <div class="notice mt small">Nilai juga bisa diisi langsung di tab <b>Nilai VII</b> atau <b>Nilai VIII</b> pada
+        <a href="${esc(A.data.spreadsheetUrl)}" target="_blank" rel="noopener">spreadsheet</a>. Asesmen baru tampil ke siswa setelah nilainya terisi.</div>`;
+    $('#tk').onchange = e => { f.nKelas = e.target.value; tabNilai(); };
+    $('#ta').onchange = e => { f.nAses = e.target.value; tabNilai(); };
+    $('#nLama').ontoggle = e => { f.nLamaBuka = e.target.open; };
+    pasangTempelNilai();
+    if (A.wa) return tabelNilai();
+    api('adminDaftarWA', {}, A.token)
+      .then(d => { A.wa = d; if (A.tab === 'nilai') tabelNilai(); })
+      .catch(e => { if (!gagal(e) && A.tab === 'nilai') $('#tIsi').innerHTML = `<div class="notice err">${esc(e.message)}</div>`; });
+  }
 
+  function tabelNilai() {
+    const f = A.f, K = A.data.kktp, kotak = $('#tIsi');
+    const a = A.data.asesmen.find(x => x.id === f.nAses);
+    if (!kotak) return;
+    const siswa = (A.wa || []).filter(s => s.kelas === f.nKelas).sort((x, y) => x.absen - y.absen);
+    if (!a || !siswa.length) { kotak.innerHTML = `<div class="card soft muted">${a ? 'Tidak ada siswa di kelas ini.' : 'Belum ada asesmen untuk kelas ini.'}</div>`; return; }
+    const lama = {};
+    A.data.rekap.forEach(r => { if (r.kelas === f.nKelas && r.asesmenId === a.id) lama[r.absen] = r.nilaiAsli; });
+    const kunci = `${f.nKelas}|${a.id}`, draf = drafNilai[kunci] || (drafNilai[kunci] = {});
+    const teksLama = n => lama[n] === undefined || lama[n] === null ? '' : fmt(lama[n]);
+    kotak.innerHTML = `
+      <p class="small muted">Ketik nilai lalu tekan <b>Enter</b> untuk pindah ke siswa berikutnya. Kolom nilai dari Excel bisa ditempel di kotak siswa pertama, lalu terisi ke bawah.</p>
+      <div class="table-wrap"><table class="tbl tbl-nilai">
+        <thead><tr><th>Abs</th><th>Nama</th><th>Nilai</th><th>Keterangan</th></tr></thead>
+        <tbody>${siswa.map(s => `<tr>
+          <td class="num">${s.absen}</td><td>${esc(s.nama)}</td>
+          <td><input class="input num isi-nilai" data-n="${s.absen}" inputmode="decimal" autocomplete="off" enterkeyhint="next" aria-label="Nilai ${esc(s.nama)}" value="${esc(draf[s.absen] !== undefined ? draf[s.absen] : teksLama(s.absen))}"></td>
+          <td class="small ket-nilai"></td></tr>`).join('')}</tbody></table></div>
+      <div class="bar-nilai">
+        <span class="small" id="tRingkas" role="status"></span>
+        <button class="btn btn-ghost btn-sm" id="tBatal">Batalkan isian</button>
+        <button class="btn btn-primary" id="tSimpan">Simpan nilai</button>
+      </div>`;
+    const isian = $$('.isi-nilai', kotak);
+    let siap = [];
+    const periksa = () => {
+      siap = [];
+      let terisi = 0, remidi = 0, salah = 0;
+      isian.forEach(el => {
+        const absen = +el.dataset.n, teks = el.value.trim(), ket = el.closest('tr').querySelector('.ket-nilai');
+        const n = teks === '' ? null : angkaNilai(teks);
+        const berubah = teks !== teksLama(absen);
+        if (berubah) draf[absen] = el.value; else delete draf[absen];
+        let html = '';
+        if (teks !== '' && n === null) { salah++; html = '<span style="color:var(--danger)">Isi angka 0–100</span>'; }
+        else if (n !== null) {
+          terisi++;
+          if (n < K) remidi++;
+          html = n < K ? '<span class="badge b-remidi">Remidi</span>' : '<span class="badge b-ok">Tuntas</span>';
+          if (berubah && n !== lama[absen]) {
+            siap.push({ kelas: f.nKelas, absen, nama: siswa.find(s => s.absen === absen).nama, nilai: n });
+            html += ` <span class="badge b-tunggu">${teksLama(absen) ? 'diubah dari ' + teksLama(absen) : 'baru'}</span>`;
+          }
+        } else if (berubah) html = `<span class="muted">Dikosongkan: nilai ${teksLama(absen)} tetap tersimpan</span>`;
+        el.setAttribute('aria-invalid', teks !== '' && n === null);
+        el.classList.toggle('kurang', n !== null && n < K);
+        ket.innerHTML = html;
+      });
+      $('#tRingkas').innerHTML = `<b>${terisi}</b> dari ${siswa.length} terisi · <b>${remidi}</b> di bawah KKTP ${K}${salah ? ` · <span style="color:var(--danger)"><b>${salah}</b> salah isi</span>` : ''}`;
+      $('#tSimpan').disabled = !siap.length || !!salah;
+      $('#tSimpan').textContent = siap.length ? `Simpan ${siap.length} nilai` : 'Simpan nilai';
+      $('#tBatal').hidden = !Object.keys(draf).length;
+    };
+    const ke = i => { if (isian[i]) { isian[i].focus(); isian[i].select(); } };
+    isian.forEach((el, i) => {
+      el.oninput = periksa;
+      el.onfocus = () => el.select();
+      el.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); if (isian[i + 1]) ke(i + 1); else { el.blur(); $('#tSimpan').focus(); } }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); ke(i - 1); }
+      };
+      el.onpaste = e => {
+        const teks = (e.clipboardData || window.clipboardData).getData('text').replace(/\r/g, '').replace(/\n+$/, '');
+        if (!/[\n\t]/.test(teks)) return; // satu angka: tempel biasa
+        e.preventDefault();
+        if (teks.includes('\t')) { toast('Salin kolom nilai saja (satu kolom). Untuk banyak kolom, pakai menu di bawah.', true); return; }
+        const baris = teks.split('\n');
+        baris.forEach((v, j) => { if (isian[i + j] && v.trim() !== '') isian[i + j].value = v.trim(); });
+        periksa();
+        const lebih = i + baris.length - isian.length;
+        toast(lebih > 0 ? `${lebih} baris terakhir tidak terpakai: jumlahnya melebihi siswa. Periksa lagi urutannya.` : `${baris.length} baris ditempel. Periksa dulu, lalu Simpan.`, lebih > 0);
+      };
+    });
+    periksa();
+    $('#tBatal').onclick = () => { delete drafNilai[kunci]; tabelNilai(); };
+    $('#tSimpan').onclick = async e => {
+      const btn = e.currentTarget, kirim = siap.slice();
+      if (!kirim.length) return;
+      if (!await confirmBox({ title: 'Simpan nilai?', body: `${kirim.length} nilai <b>${esc(a.jenjang + ' · ' + a.nama)}</b> kelas ${esc(f.nKelas)} akan disimpan.`, ok: 'Simpan' })) return;
+      setBusy(btn, true, 'Menyimpan...');
+      try {
+        const r = await api('adminImporNilai', { jenjang: a.jenjang, asesmen: a.nama, baris: kirim }, A.token);
+        if (r.gagal) { toast(`${r.berhasil} tersimpan, ${r.gagal} gagal. Isian tidak dihapus, coba lagi.`, true); setBusy(btn, false); return; }
+        delete drafNilai[kunci];
+        await muat(true);
+        toast(`${r.berhasil} nilai tersimpan.`);
+      } catch (er) { gagal(er); setBusy(btn, false); }
+    };
+  }
+
+  function pasangTempelNilai() {
     let parsed = [];
     const parse = () => {
       const a = A.data.asesmen.find(x => x.id === $('#na').value);
@@ -1444,16 +1562,17 @@
     };
     $('#nt').oninput = parse; $('#na').onchange = parse;
     $('#nGo').onclick = async (e) => {
+      const btn = e.currentTarget;
       const a = A.data.asesmen.find(x => x.id === $('#na').value);
       if (!await confirmBox({ title: 'Impor nilai?', body: `${parsed.length} nilai akan ditulis ke kolom <b>${esc(a.nama)}</b> di sheet Nilai ${esc(a.jenjang)}. Nilai lama pada siswa yang sama akan ditimpa.`, ok: 'Impor' })) return;
-      setBusy(e.currentTarget, true, 'Mengimpor...');
+      setBusy(btn, true, 'Mengimpor...');
       try {
         const r = await api('adminImporNilai', { jenjang: a.jenjang, asesmen: a.nama, baris: parsed }, A.token);
         toast(`${r.berhasil} nilai diimpor${r.gagal ? ', ' + r.gagal + ' dilewati' : ''}.`);
         $('#nt').value = ''; parse();
         await muat(true);
       } catch (er) { gagal(er); }
-      setBusy(e.currentTarget, false);
+      setBusy(btn, false);
     };
   }
 

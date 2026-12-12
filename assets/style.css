@@ -508,3 +508,20 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .nilai-ubah{font:inherit;color:inherit;background:none;border:0;border-bottom:1px dashed currentColor;padding:6px 4px;cursor:pointer;white-space:nowrap;min-height:32px}
 .nilai-ubah span{opacity:.6;font-size:.85em}
 .nilai-ubah:hover span{opacity:1}
+
+/* Tabel isian nilai (tab Impor Nilai) */
+.tbl-nilai .isi-nilai{width:88px;min-height:44px;padding:8px 10px;text-align:center}
+.tbl-nilai .isi-nilai.kurang{color:var(--danger);font-weight:700}
+.tbl-nilai .isi-nilai[aria-invalid="true"]{outline:2px solid var(--danger)}
+.tbl-nilai td{vertical-align:middle}
+.bar-nilai{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end;padding:12px 0;background:var(--bg);z-index:2}
+.bar-nilai #tRingkas{margin-right:auto}
+@media (max-width:560px){
+  .tbl-nilai{display:block;min-width:0;width:100%}
+  .tbl-nilai thead{display:none}
+  .tbl-nilai tbody{display:block}
+  .tbl-nilai tbody tr{display:grid;grid-template-columns:30px minmax(0,1fr) 88px;column-gap:6px;align-items:center;border-bottom:1px solid rgba(120,130,160,.18);padding:4px 0}
+  .tbl-nilai tbody td{display:block;border:0;padding:4px;white-space:normal}
+  .tbl-nilai tbody .ket-nilai{grid-column:2 / 4;padding-top:0}
+  .tbl-nilai tbody .ket-nilai:empty{display:none}
+}
