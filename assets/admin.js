@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '46';
+  const VERSI = '47';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -16,7 +16,7 @@
     soalCache: {},    // asesmenId -> daftar soal + kunci
     fotoCache: {},    // fileId -> objectURL
     pw: null,         // daftar password (dimuat saat tab dibuka)
-    f: { vStatus: 'MENUNGGU', vAses: '', vKelas: '', rKelas: '', rAses: '', rStat: '' }
+    f: { vStatus: 'MENUNGGU', vAses: '', vKelas: '', rKelas: '', rAses: '', rStat: [] }
   };
 
   const LABEL = {
@@ -572,6 +572,10 @@
     tuntas: { label: 'Tuntas', cek: r => ['TUNTAS', 'TUNTAS_REMIDI'].includes(r.status) }
   };
 
+  /** Filter status Rekap boleh lebih dari satu (daftar kunci GRUP); kosong = semua status. */
+  const cocokStat = (r, pilih) => !pilih || !pilih.length || pilih.some(k => GRUP[k].cek(r));
+  const labelStat = pilih => (pilih || []).map(k => GRUP[k].label).join(' + ');
+
   const portal = location.href.replace(/admin\.html.*$/, '');
   /** Perlu diingatkan? (belum tuntas dan tidak sedang menunggu koreksi) */
   const perluIngat = r => !GRUP.tuntas.cek(r) && !GRUP.tunggu.cek(r);
@@ -709,9 +713,9 @@
       .sort((a, b) => a.kelas < b.kelas ? -1 : a.kelas > b.kelas ? 1 : a.absen - b.absen);
     if (f.rSiswa && !daftarSiswa.some(r => `${r.kelas}|${r.absen}` === f.rSiswa)) f.rSiswa = '';
     const dasar = perKelas.filter(r => !f.rSiswa || `${r.kelas}|${r.absen}` === f.rSiswa);
-    const rows = f.rStat && GRUP[f.rStat] ? dasar.filter(GRUP[f.rStat].cek) : dasar;
+    const rows = dasar.filter(r => cocokStat(r, f.rStat));
     const n = k => dasar.filter(GRUP[k].cek).length;
-    const kartu = (k, label, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-stat="${k}" aria-pressed="${f.rStat === k}">
+    const kartu = (k, label, cls = '') => `<button type="button" class="stat stat-btn ${cls}" data-stat="${k}" aria-pressed="${f.rStat.includes(k)}">
         <div class="v">${n(k)}</div><div class="l">${label}</div></button>`;
     const kunciIngat = r => `${r.kelas}|${r.absen}|${r.asesmenId}`;
     /** Semua remidi anak ini, apa pun statusnya (tidak terpengaruh filter asesmen/status). */
@@ -797,7 +801,7 @@
       const asesTersedia = asesKelas(f.rKelas);
       /** Daftar calon: per siswa, remidi yang masuk cakupan (mengikuti filter kelas, status, dan siswa di Rekap). */
       const calon = () => {
-        const cek = f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].cek : perluIngat;
+        const cek = f.rStat.length ? r => cocokStat(r, f.rStat) : perluIngat;
         const per = new Map();
         A.data.rekap.filter(r => (!f.rKelas || r.kelas === f.rKelas) && (!f.rSiswa || `${r.kelas}|${r.absen}` === f.rSiswa)
           && (!cakupan || r.asesmenId === cakupan) && cek(r))
@@ -834,7 +838,7 @@
               <option value="">Semua remidi yang belum selesai (satu pesan gabungan per anak)</option>
               ${asesTersedia.map(a => `<option value="${a.id}" ${cakupan === a.id ? 'selected' : ''}>Hanya ${esc(a.jenjang + ' · ' + a.nama)}</option>`).join('')}
             </select>
-            <div class="tiny muted" style="margin-top:6px">Mengikuti filter Rekap: ${esc(f.rKelas || 'semua kelas')}${f.rStat ? ' · ' + esc(GRUP[f.rStat].label) : ' · yang belum selesai'}${f.rSiswa ? ' · satu siswa' : ''}.</div>
+            <div class="tiny muted" style="margin-top:6px">Mengikuti filter Rekap: ${esc(f.rKelas || 'semua kelas')}${f.rStat.length ? ' · ' + esc(labelStat(f.rStat)) : ' · yang belum selesai'}${f.rSiswa ? ' · satu siswa' : ''}.</div>
           </div>
           <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 8px">
             <b>${dipilih.length} siswa dipilih</b><span class="small muted">dari ${bisa.length} yang bisa dikirimi</span>
@@ -899,7 +903,8 @@
         <select class="input" id="ra" aria-label="Filter asesmen">${optAses(f.rAses, true, f.rKelas)}</select>
         <select class="input" id="rs" aria-label="Filter status">
           <option value="">Semua status</option>
-          ${Object.entries(GRUP).map(([k, g]) => `<option value="${k}" ${f.rStat === k ? 'selected' : ''}>${g.label}</option>`).join('')}
+          ${f.rStat.length > 1 ? `<option value="banyak" selected>${f.rStat.length} status dipilih</option>` : ''}
+          ${Object.entries(GRUP).map(([k, g]) => `<option value="${k}" ${f.rStat.length === 1 && f.rStat[0] === k ? 'selected' : ''}>${g.label}</option>`).join('')}
         </select>
         <select class="input" id="rn" aria-label="Filter siswa">
           <option value="">Semua siswa</option>
@@ -919,7 +924,7 @@
         ${kartu('tuntas', 'Tuntas')}
       </div>
       ${A.waGagal ? `<div class="notice err small" style="margin-bottom:12px">Nomor WhatsApp siswa gagal dimuat: ${esc(A.waGagal)} <button class="link-btn small" id="waUlang">Coba lagi</button></div>` : ''}
-      <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring.</p>
+      <p class="small muted" style="margin:-6px 0 14px">${rows.length} dari ${dasar.length} siswa ditampilkan${f.rStat.length ? ` · <button class="link-btn small" id="rsAll">Tampilkan semua</button>` : ''}. Klik kotak angka untuk menyaring, boleh pilih beberapa sekaligus.</p>
       <div class="table-wrap"><table class="tbl">
         <thead><tr><th>Kelas</th><th>Abs</th><th>Nama</th><th>Ingatkan via WA</th><th>Asesmen</th><th>Nilai asli</th><th>Nilai remidi</th><th>Percobaan</th><th>Status</th><th>Nilai akhir</th></tr></thead>
         <tbody>${rows.length ? rows.map((r, i) => `<tr>
@@ -931,7 +936,7 @@
     const set = (k, v) => { f[k] = v; tabRekap(); };
     $('#rk').onchange = e => { f.rAses = cocokAses(f.rAses, e.target.value); set('rKelas', e.target.value); };
     $('#ra').onchange = e => set('rAses', e.target.value);
-    $('#rs').onchange = e => set('rStat', e.target.value);
+    $('#rs').onchange = e => { if (e.target.value !== 'banyak') set('rStat', e.target.value ? [e.target.value] : []); };
     $('#rn').onchange = e => set('rSiswa', e.target.value);
     $$('[data-ubah]').forEach(b => b.onclick = () => dialogUbahNilai(rows[+b.dataset.ubah]));
     if ($('#waUlang')) $('#waUlang').onclick = () => { A.waGagal = ''; tabRekap(); };
@@ -947,8 +952,11 @@
       const r = rows[+b.dataset.isi], s = waMap[`${r.kelas}|${r.absen}`];
       if (s) dialogNomor(s, () => tabRekap());
     });
-    $$('[data-stat]').forEach(b => b.onclick = () => set('rStat', f.rStat === b.dataset.stat ? '' : b.dataset.stat));
-    if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', '');
+    $$('[data-stat]').forEach(b => b.onclick = () => {
+      const k = b.dataset.stat;
+      set('rStat', Object.keys(GRUP).filter(x => x === k ? !f.rStat.includes(k) : f.rStat.includes(x)));
+    });
+    if ($('#rsAll')) $('#rsAll').onclick = () => set('rStat', []);
     $('#xls').onclick = () => ekspor(rows, f);
     $('#salinWa').onclick = async () => {
       const teks = teksWa(rows, f);
@@ -959,7 +967,7 @@
 
   /** Teks daftar siswa siap tempel di grup WhatsApp, dikelompokkan per asesmen dan kelas. */
   function teksWa(rows, f) {
-    const judul = f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].label : 'Daftar siswa';
+    const judul = labelStat(f.rStat) || 'Daftar siswa';
     const out = [`*${judul}*`];
     const ases = [...new Set(rows.map(r => r.asesmen))];
     ases.forEach(a => {
@@ -968,11 +976,12 @@
       [...new Set(ra.map(r => r.kelas))].sort().forEach(k => {
         out.push(`${k}:`);
         ra.filter(r => r.kelas === k).sort((x, y) => x.absen - y.absen)
-          .forEach((r, i) => out.push(`${i + 1}. ${r.nama} (No. ${r.absen})`));
+          // bila beberapa status digabung, tulis status tiap anak agar tidak tertukar
+          .forEach((r, i) => out.push(`${i + 1}. ${r.nama} (No. ${r.absen})${(f.rStat || []).length > 1 ? ' - ' + GRUP[f.rStat.find(s => GRUP[s].cek(r))].label.toLowerCase() : ''}`));
       });
     });
     const link = location.href.replace(/admin\.html.*$/, '');
-    if (['belum', 'coba', 'draf', 'tolak'].includes(f.rStat)) out.push('', `Segera kerjakan di ${link}`);
+    if ((f.rStat || []).length && f.rStat.every(k => ['belum', 'coba', 'draf', 'tolak'].includes(k))) out.push('', `Segera kerjakan di ${link}`);
     return out.join('\n');
   }
 
@@ -994,7 +1003,7 @@
     const ketFilter = [
       f.rKelas || 'Semua kelas',
       aFilter ? `${aFilter.jenjang} ${aFilter.nama}` : 'Semua asesmen',
-      f.rStat && GRUP[f.rStat] ? GRUP[f.rStat].label : 'Semua status'
+      labelStat(f.rStat) || 'Semua status'
     ];
     const enc = XLSX.utils.encode_cell;
 
@@ -1156,7 +1165,7 @@
 
     // Nama file memuat filter + jam unduh, supaya tiap ekspor punya nama berbeda.
     const aman = t => String(t).replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
-    XLSX.writeFile(wb, aman(`Rekap Remidi - ${ketFilter.join(' - ')} - ${A.data.hariIni} ${jamUnduh}`) + '.xlsx');
+    XLSX.writeFile(wb, aman(`Rekap Remidi - ${[ketFilter[0], ketFilter[1], (f.rStat || []).length > 2 ? `${f.rStat.length} status` : ketFilter[2]].join(' - ')} - ${A.data.hariIni} ${jamUnduh}`) + '.xlsx');
   }
 
   // ------------------------------------------------------------

@@ -505,7 +505,7 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 @media (max-width: 960px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Nilai ulangan yang bisa diketuk untuk diperbaiki (tab Rekap) */
-.nilai-ubah{font:inherit;color:inherit;background:none;border:0;border-bottom:1px dashed currentColor;padding:6px 4px;cursor:pointer;white-space:nowrap;min-height:32px}
+.nilai-ubah{font:inherit;color:inherit;background:none;border:0;text-decoration:underline dashed;text-underline-offset:4px;padding:6px 4px;cursor:pointer;white-space:nowrap;min-height:32px}
 .nilai-ubah span{opacity:.6;font-size:.85em}
 .nilai-ubah:hover span{opacity:1}
 
@@ -525,3 +525,7 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
   .tbl-nilai tbody .ket-nilai{grid-column:2 / 4;padding-top:0}
   .tbl-nilai tbody .ket-nilai:empty{display:none}
 }
+
+/* Kartu filter Rekap: tanda centang pada yang dipilih (boleh lebih dari satu) */
+.stat-btn[data-stat]{position:relative}
+.stat-btn[data-stat][aria-pressed="true"]::after{content:"\2713";position:absolute;top:8px;right:12px;color:var(--primary);font-weight:700}
