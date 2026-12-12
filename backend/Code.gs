@@ -1170,8 +1170,17 @@ function apiAdminImporWA(d, tok) {
   return { berhasil: berhasil, gagal: gagal.sort(function (a, b) { return a.baris - b.baris; }) };
 }
 
-// ---------- NOMOR YANG PERLU DIVALIDASI (untuk pop-up di admin) ----------
-/** Admin: semua nomor yang belum terverifikasi beserta kodenya, terbaru dulu. Dicek admin tiap menit. */
+// ---------- PANTAUAN ADMIN: nomor yang perlu divalidasi & pekerjaan yang baru masuk ----------
+/** ID pengumpulan semester ini yang menunggu dikoreksi. Hanya membaca kolom ID s.d. Status agar ringan. */
+function antreKoreksi_() {
+  var sh = sheet_(SH.kumpul), last = sh.getLastRow(), semester = cfg_().SEMESTER;
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, KOL.status).getValues()
+    .filter(function (r) { return r[KOL.id - 1] && String(r[KOL.status - 1]) === 'MENUNGGU' && String(r[KOL.semester - 1]) === semester; })
+    .map(function (r) { return String(r[KOL.id - 1]); });
+}
+
+/** Admin: nomor yang belum terverifikasi beserta kodenya (terbaru dulu) dan antrean koreksi. Dicek admin berkala. */
 function apiAdminCekWABaru(d, tok) {
   admin_(tok);
   var sh = kodeSheet_(), last = sh.getLastRow(), out = [];
@@ -1183,7 +1192,7 @@ function apiAdminCekWABaru(d, tok) {
     });
   }
   out.sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; });
-  return { sekarang: now_(), perlu: out };
+  return { sekarang: now_(), perlu: out, antre: antreKoreksi_() };
 }
 
 

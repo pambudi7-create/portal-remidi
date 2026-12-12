@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '42';
+  const VERSI = '43';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -44,7 +44,7 @@
   // ANTREAN VERIFIKASI: keputusan disimpan di perangkat dulu, lalu dikirim berkala dalam satu permintaan
   // ------------------------------------------------------------
   const KEY_Q = 'remidi_admin_antrean';
-  const Q = { isi: store.get(KEY_Q) || {}, jalan: false, gagal: 0, timer: null };
+  const Q = { isi: store.get(KEY_Q) || {}, jalan: false, gagal: 0, timer: null, baruKirim: [], seri: 0 };
   const jedaKirim = () => Math.min(60, Math.max(3, +store.get('remidi_admin_jeda', 8) || 8)) * 1000;
   const jumlahQ = () => Object.keys(Q.isi).length;
   const simpanQ = () => store.set(KEY_Q, Q.isi);
@@ -89,6 +89,9 @@
       return;
     }
     // hapus dari antrean hanya yang terkirim dan belum diubah lagi selama pengiriman
+    const selesai = Date.now();
+    Q.baruKirim = Q.baruKirim.filter(x => selesai - x.selesai < 120000).concat(items.map(it => ({ ...it, selesai })));
+    Q.seri++;
     items.forEach(it => { const kini = Q.isi[it.id]; if (kini && kini.t === it.t) delete Q.isi[it.id]; });
     simpanQ(); Q.gagal = 0; Q.jalan = false;
     if (r.gagal && r.gagal.length) toast(`${r.gagal.length} koreksi tidak bisa disimpan: ${r.gagal[0].pesan}`, true);
@@ -97,12 +100,13 @@
   }
   /** Muat ulang data di belakang layar tanpa mengganggu jendela/editor yang sedang terbuka. */
   function segarkanDiam() {
-    if ($('.modal') || !['verif', 'rekap'].includes(A.tab)) { A.basi = true; return; }
+    if ($('.modal') || !['verif', 'rekap'].includes(A.tab) || A.memuat) { A.basi = true; return; }
     A.basi = false; muat(true);
   }
   /** Terapkan antrean ke data dari server, agar tampilan tidak kembali ke status lama. */
-  function terapkanQ() {
-    Object.values(Q.isi).forEach(it => {
+  function terapkanQ(mulai) {
+    // termasuk keputusan yang terkirim selagi data ini sedang diambil
+    Q.baruKirim.filter(x => x.selesai >= mulai).concat(Object.values(Q.isi)).forEach(it => {
       const p = (A.data.pengumpulan || []).find(x => x.id === it.id);
       if (p) { p.status = it.setuju ? 'DISETUJUI' : 'DITOLAK'; p.catatan = it.catatan; }
     });
@@ -138,7 +142,14 @@
     clearTimeout(Q.timer); Q.timer = null;
     store.del(KEY); A.token = ''; statusQ(); showLogin();
   };
-  $('#btnRefresh').onclick = () => muat();
+  $('#btnRefresh').onclick = async e => {
+    if (!A.data) return muat();
+    const btn = e.currentTarget;
+    setBusy(btn, true, 'Memperbarui...');
+    const ok = await muat(true);
+    setBusy(btn, false);
+    if (ok) toast('Data sudah diperbarui.');
+  };
 
   // ------------------------------------------------------------
   // LOGIN
@@ -173,13 +184,23 @@
   async function muat(diam) {
     $('#btnLogout').hidden = false; $('#btnRefresh').hidden = false;
     if (!diam) view.innerHTML = loading('Memuat data...');
+    const mulai = Date.now();
+    A.memuat = true;
     try {
-      A.data = await api('adminData', {}, A.token);
-      terapkanQ();
+      const data = await api('adminData', {}, A.token);
+      if (!A.token) return false; // sudah keluar selagi memuat
+      A.data = data;
+      A.basi = false;
+      terapkanQ(mulai);
       render();
       statusQ();
       if (jumlahQ() && !Q.jalan) jadwalQ(500); // kirim sisa antrean saat aplikasi dibuka
-    } catch (e) { if (!gagal(e)) view.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+      return true;
+    } catch (e) {
+      // saat memperbarui di belakang layar, data lama tetap ditampilkan
+      if (!gagal(e) && !diam) view.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+      return false;
+    } finally { A.memuat = false; }
   }
 
   // ------------------------------------------------------------
@@ -190,7 +211,7 @@
     ['nilai', 'Impor Nilai'], ['wa', 'Verifikasi WA'], ['pw', 'Cek Password'], ['set', 'Pengaturan']
   ];
   // ------------------------------------------------------------
-  // POP-UP NOMOR WA YANG PERLU DIVALIDASI (dicek tiap menit selama admin terbuka)
+  // PANTAU PEKERJAAN BARU & NOMOR WA BARU (dicek berkala selama admin terbuka)
   // ------------------------------------------------------------
   let pantauJalan = false;
   const kunciPerlu = x => `${x.kelas}|${x.absen}`;
@@ -206,24 +227,81 @@
     if (n) { if (c) c.textContent = n; else tab.insertAdjacentHTML('beforeend', `<span class="count" title="Nomor WA perlu divalidasi">${n}</span>`); }
     else if (c) c.remove();
   }
-  async function cekWAPerlu() {
-    if (!A.token || document.hidden) return;
+  /** Tandai nomor yang dipakai lebih dari satu siswa (setelah daftar di perangkat berubah). */
+  function hitungGanda() {
+    const pemakai = {};
+    A.wa.forEach(s => { if (s.wa62) (pemakai[s.wa62] = pemakai[s.wa62] || []).push(s); });
+    A.wa.forEach(s => { s.ganda = s.wa62 ? pemakai[s.wa62].filter(x => x !== s).map(x => `${x.kelas}/${x.absen} ${x.nama}`) : []; });
+  }
+  /** Masukkan nomor baru / yang baru terverifikasi ke daftar yang sudah dimuat, tanpa membaca ulang database SSO. */
+  function gabungWA(perlu, sekarang) {
+    if (!A.wa) return false;
+    const peta = {};
+    perlu.forEach(x => { peta[kunciPerlu(x)] = x; });
+    let berubah = false;
+    A.wa.forEach(s => {
+      const x = peta[kunciPerlu(s)];
+      if (x) {
+        if (s.wa62 === x.wa62 && s.kode === x.kode && !s.verif) return;
+        Object.assign(s, { wa62: x.wa62, wa: x.wa, kode: x.kode, verif: '' });
+      } else {
+        if (!s.kode || s.verif) return;
+        Object.assign(s, { verif: sekarang.slice(0, 16), kode: '' }); // siswa sudah memasukkan kodenya
+      }
+      berubah = true;
+    });
+    if (berubah) hitungGanda();
+    return berubah;
+  }
+  /** Gambar ulang tab yang sedang dibuka, asalkan tidak sedang ada jendela atau isian yang belum disimpan. */
+  function gambarUlangWA() {
+    if (!A.data || $('.modal')) return;
+    if (A.tab === 'rekap') tabRekap();
+    else if (A.tab === 'wa' && $('#wt') && !$('#wt').value.trim()) tabWA();
+  }
+  const sudahDiberitahu = new Set();
+  /** Ada pekerjaan yang menunggu dikoreksi tetapi belum ada di layar? Ambil datanya di belakang layar. */
+  function cekPekerjaan(antre) {
+    if (!antre || !A.data) return;
+    const ada = new Map(A.data.pengumpulan.map(p => [p.id, p.status]));
+    const menunggu = antre.filter(id => !Q.isi[id]);
+    const baru = menunggu.filter(id => ada.get(id) !== 'MENUNGGU');
+    if (!baru.length) return;
+    const belum = baru.filter(id => !sudahDiberitahu.has(id));
+    if (belum.length) {
+      belum.forEach(id => sudahDiberitahu.add(id));
+      toast(`${belum.length} pekerjaan baru masuk.`);
+    }
+    const tab = document.querySelector('.tab[data-t="verif"]');
+    if (tab) {
+      const c = tab.querySelector('.count');
+      if (c) c.textContent = menunggu.length; else tab.insertAdjacentHTML('beforeend', `<span class="count">${menunggu.length}</span>`);
+    }
+    segarkanDiam();
+  }
+  let sedangCek = false;
+  async function pantau() {
+    if (!A.token || document.hidden || sedangCek) return;
+    sedangCek = true;
+    const mulai = Date.now(), seri = Q.seri;
     try {
       const r = await api('adminCekWABaru', {}, A.token, 1);
-      A.waPerlu = r.perlu;
-      perbaruiBadge();
-      // Tidak ada pop-up: hanya penanda angka merah di tab "Verifikasi WA". Daftar di tab itu dimuat ulang bila ada nomor baru.
-      const kini = perluKirim().map(x => `${kunciPerlu(x)}|${x.kode}`).join(',');
-      if (A.kunciPerlu !== undefined && A.kunciPerlu !== kini && A.wa) A.wa = null;
-      A.kunciPerlu = kini;
+      // hasil yang diambil sebelum ada perubahan dari halaman ini dilewati; dicek lagi pada putaran berikutnya
+      if ((A.waUbah || 0) < mulai) {
+        A.waPerlu = r.perlu;
+        perbaruiBadge();
+        if (gabungWA(r.perlu, r.sekarang)) gambarUlangWA();
+      }
+      if (seri === Q.seri && !Q.jalan && !A.memuat) cekPekerjaan(r.antre);
     } catch (e) { if (String(e.message).indexOf('SESI_HABIS') >= 0) gagal(e); }
+    finally { sedangCek = false; }
   }
   function mulaiPantau() {
     if (pantauJalan) return;
     pantauJalan = true;
-    cekWAPerlu();
-    setInterval(cekWAPerlu, 60000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) cekWAPerlu(); });
+    setTimeout(pantau, 0);
+    setInterval(pantau, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pantau(); });
   }
   function render() {
     mulaiPantau();
@@ -240,7 +318,7 @@
         ${TABS.map(([k, l]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${A.tab === k}">${l}${k === 'verif' && menunggu ? `<span class="count">${menunggu}</span>` : ''}${k === 'wa' && perluKirim().length ? `<span class="count" title="Nomor WA perlu divalidasi">${perluKirim().length}</span>` : ''}</button>`).join('')}
       </nav>
       <section id="tabBody"></section>`;
-    $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); if (A.basi && !jumlahQ()) segarkanDiam(); else render(); });
+    $$('.tab').forEach(b => b.onclick = () => { A.tab = b.dataset.t; store.set('remidi_admin_tab', A.tab); render(); if (A.basi && !jumlahQ()) segarkanDiam(); });
     $('#btnSiswa').onclick = dialogSiswa;
     ({ verif: tabVerif, rekap: tabRekap, soal: tabSoal, nilai: tabNilai, wa: tabWA, pw: tabPw, set: tabSet }[A.tab] || tabVerif)();
   }
@@ -466,7 +544,7 @@
         const catatan = $('#cat', m).value;
         if (!setuju && !catatan.trim()) { toast('Tulis alasan penolakan agar siswa tahu apa yang harus diperbaiki.', true); $('#cat', m).focus(); return; }
         antreVerif(p.id, setuju, catatan);
-        p.status = setuju ? 'DISETUJUI' : 'DITOLAK'; p.catatan = catatan;
+        [p, A.data.pengumpulan.find(x => x.id === p.id)].forEach(x => { if (x) { x.status = setuju ? 'DISETUJUI' : 'DITOLAK'; x.catatan = catatan; } });
         toast(setuju ? 'Disetujui.' : 'Ditolak. Siswa diminta unggah ulang foto.');
         tutup();
         render();
@@ -1464,6 +1542,7 @@
   /** Simpan nomor (langsung terverifikasi). baris: [{kelas, absen, nomor}] */
   async function simpanNomor(baris) {
     const r = await api('adminImporWA', { baris }, A.token);
+    A.waUbah = Date.now();
     const t = new Date(), p2 = x => String(x).padStart(2, '0');
     const kini = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
     const gagalBaris = new Set(r.gagal.map(g => g.baris - 1));
@@ -1592,7 +1671,15 @@
     const set = (k, v) => { f[k] = v; tabWA(); };
     $('#wk').onchange = e => set('wKelas', e.target.value);
     $$('[data-ws]').forEach(b => b.onclick = () => set('wStat', f.wStat === b.dataset.ws ? '' : b.dataset.ws));
-    $('#wMuat').onclick = () => { A.wa = null; tabWA(); };
+    $('#wMuat').onclick = async e => {
+      const btn = e.currentTarget;
+      setBusy(btn, true, 'Memperbarui...');
+      try {
+        A.wa = await api('adminDaftarWA', {}, A.token);
+        if (A.tab === 'wa') tabWA();
+        toast('Daftar nomor sudah diperbarui.');
+      } catch (er) { gagal(er); setBusy(btn, false); }
+    };
 
     const kirim = s => {
       window.open(waTo(s.wa62, pesanKode(s)), '_blank', 'noopener');
@@ -1609,13 +1696,13 @@
       if (b.dataset.wa === 'valid') {
         if (!await confirmBox({ title: 'Tandai nomor valid?', body: `${esc(s.nama)} · ${esc(s.wa)}<br>Gunakan jika Bapak/Ibu sudah memastikan nomor ini benar milik siswa.`, ok: 'Tandai valid' })) return;
         setBusy(b, true);
-        try { await api('adminTandaiWA', { kelas: s.kelas, absen: s.absen }, A.token); const t = new Date(), p2 = x => String(x).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; A.waPerlu = (A.waPerlu || []).filter(y => kunciPerlu(y) !== key(s)); toast('Ditandai terverifikasi.'); tabWA(); perbaruiBadge(); }
+        try { await api('adminTandaiWA', { kelas: s.kelas, absen: s.absen }, A.token); A.waUbah = Date.now(); const t = new Date(), p2 = x => String(x).padStart(2, '0'); s.verif = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`; s.kode = ''; A.waPerlu = (A.waPerlu || []).filter(y => kunciPerlu(y) !== key(s)); toast('Ditandai terverifikasi.'); tabWA(); perbaruiBadge(); }
         catch (e) { gagal(e); setBusy(b, false); }
       }
       if (b.dataset.wa === 'ulang') {
         if (!await confirmBox({ title: 'Minta siswa mengisi ulang?', body: `Nomor ${esc(s.wa)} milik ${esc(s.nama)} akan dihapus. Saat membuka portal, siswa diminta menulis nomornya lagi.`, ok: 'Hapus nomor', okClass: 'btn-danger' })) return;
         setBusy(b, true);
-        try { await api('adminResetWA', { kelas: s.kelas, absen: s.absen }, A.token); s.wa = ''; s.wa62 = ''; s.verif = ''; s.kode = ''; toast('Nomor dihapus. Siswa akan diminta mengisi ulang.'); tabWA(); }
+        try { await api('adminResetWA', { kelas: s.kelas, absen: s.absen }, A.token); A.waUbah = Date.now(); s.wa = ''; s.wa62 = ''; s.verif = ''; s.kode = ''; toast('Nomor dihapus. Siswa akan diminta mengisi ulang.'); tabWA(); }
         catch (e) { gagal(e); setBusy(b, false); }
       }
     });
