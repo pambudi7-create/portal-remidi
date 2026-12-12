@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '44';
+  const VERSI = '45';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -639,6 +639,58 @@
     const tpl = ((A.data && A.data.pengaturan) || {}).TEMPLATE_WA;
     return isiTemplate(tpl || TEMPLATE_BAWAAN, list, s);
   };
+  /** Dialog: perbaiki nilai ulangan (nilai asli) satu siswa pada satu asesmen. */
+  function dialogUbahNilai(r) {
+    const a = A.data.asesmen.find(x => x.id === r.asesmenId);
+    if (!a) return;
+    const K = A.data.kktp;
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="unT">
+      <h2 id="unT" style="margin-top:0">Ubah nilai ulangan</h2>
+      <p class="small muted">${esc(r.kelas)} · ${r.absen}. <b>${esc(r.nama)}</b><br>${esc(a.jenjang + ' · ' + a.nama)} · nilai sekarang <b>${fmt(r.nilaiAsli)}</b></p>
+      <form id="unF" novalidate>
+        <div class="field"><label class="lbl" for="unN">Nilai baru (0–100)</label>
+          <input class="input num" id="unN" inputmode="decimal" autocomplete="off" value="${fmt(r.nilaiAsli)}"></div>
+        <p class="small" id="unKet" role="status" style="min-height:1.5em"></p>
+        <div class="row" style="justify-content:flex-end;gap:10px">
+          <button class="btn btn-ghost" type="button" data-close>Batal</button>
+          <button class="btn btn-primary" id="unS">Simpan nilai</button>
+        </div>
+      </form></div>`;
+    document.body.appendChild(m);
+    const tutup = () => m.remove();
+    $('[data-close]', m).onclick = tutup;
+    const inp = $('#unN', m), ket = $('#unKet', m);
+    const baca = () => {
+      const t = inp.value.trim().replace(',', '.');
+      const n = /^\d{1,3}(\.\d+)?$/.test(t) ? +t : NaN;
+      return n >= 0 && n <= 100 ? n : null;
+    };
+    inp.oninput = () => {
+      const n = baca();
+      ket.textContent = n === null ? (inp.value.trim() ? 'Isi angka 0 sampai 100.' : '')
+        : n >= K ? `Tuntas (KKTP ${K}), tidak perlu remidi.` : `Di bawah KKTP ${K}, siswa remidi.`;
+      $('#unS', m).disabled = n === null || n === r.nilaiAsli;
+    };
+    inp.oninput();
+    inp.focus(); inp.select();
+    $('#unF', m).onsubmit = async e => {
+      e.preventDefault();
+      const n = baca();
+      if (n === null || n === r.nilaiAsli) return;
+      const btn = $('#unS', m);
+      setBusy(btn, true, 'Menyimpan...');
+      try {
+        const h = await api('adminImporNilai', { jenjang: a.jenjang, asesmen: a.nama, baris: [{ kelas: r.kelas, absen: r.absen, nama: r.nama, nilai: n }] }, A.token);
+        if (!h.berhasil) throw new Error('Nilai tidak tersimpan.');
+        await muat(true); // status & nilai akhir dihitung ulang oleh server
+        tutup();
+        toast(`Nilai ${r.nama} menjadi ${fmt(n)}.`);
+      } catch (er) { if (gagal(er)) tutup(); else setBusy(btn, false); }
+    };
+  }
+
   const KEY_INGAT = 'remidi_admin_ingat'; // { 'kelas|absen|asesmenId': 'dd/mm jj.mm' } pengingat terakhir dari perangkat ini
   function tabRekap() {
     const f = A.f;
@@ -873,7 +925,7 @@
         <tbody>${rows.length ? rows.map((r, i) => `<tr>
           <td>${esc(r.kelas)}</td><td class="num">${r.absen}</td><td>${esc(r.nama)}</td>
           <td style="white-space:nowrap">${tombolIngat(r, i)}</td><td>${esc(r.asesmen)}</td>
-          <td class="num">${fmt(r.nilaiAsli)}</td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
+          <td class="num"><button type="button" class="nilai-ubah" data-ubah="${i}" title="Ubah nilai ulangan" aria-label="Ubah nilai ${esc(r.nama)}, ${esc(r.asesmen)}: ${fmt(r.nilaiAsli)}">${fmt(r.nilaiAsli)} <span aria-hidden="true">✎</span></button></td><td class="num">${fmt(r.nilaiRemidi)}</td><td class="num">${r.percobaan || '-'}</td>
           <td>${GRUP.belum.cek(r) ? '<span class="badge b-remidi">Belum mengerjakan</span>' : badge(r.status)}</td><td class="num"><b>${fmt(r.nilaiAkhir)}</b></td></tr>`).join('')
           : '<tr><td colspan="10" class="muted" style="text-align:center;padding:22px">Tidak ada siswa untuk filter ini.</td></tr>'}</tbody></table></div>`;
     const set = (k, v) => { f[k] = v; tabRekap(); };
@@ -881,6 +933,7 @@
     $('#ra').onchange = e => set('rAses', e.target.value);
     $('#rs').onchange = e => set('rStat', e.target.value);
     $('#rn').onchange = e => set('rSiswa', e.target.value);
+    $$('[data-ubah]').forEach(b => b.onclick = () => dialogUbahNilai(rows[+b.dataset.ubah]));
     if ($('#waUlang')) $('#waUlang').onclick = () => { A.waGagal = ''; tabRekap(); };
     $$('[data-ingat]').forEach(b => b.onclick = () => {
       const r = rows[+b.dataset.ingat], s = waMap[`${r.kelas}|${r.absen}`];

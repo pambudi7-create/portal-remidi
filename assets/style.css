@@ -503,3 +503,8 @@ code.kbd { background: var(--bg); box-shadow: var(--inset-sm); border-radius: 6p
 .set-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .set-col > .card { margin: 0; }
 @media (max-width: 960px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Nilai ulangan yang bisa diketuk untuk diperbaiki (tab Rekap) */
+.nilai-ubah{font:inherit;color:inherit;background:none;border:0;border-bottom:1px dashed currentColor;padding:6px 4px;cursor:pointer;white-space:nowrap;min-height:32px}
+.nilai-ubah span{opacity:.6;font-size:.85em}
+.nilai-ubah:hover span{opacity:1}
