@@ -5,7 +5,7 @@
   const view = $('#view');
   const KEY = 'remidi_admin';
   // Penanda versi di kaki halaman: memastikan versi terbaru sudah termuat setelah refresh.
-  const VERSI = '47';
+  const VERSI = '48';
   const kaki = document.querySelector('.site-foot');
   if (kaki) kaki.insertAdjacentHTML('beforeend', ` <span class="tiny muted">· versi ${VERSI}</span>`);
 
@@ -695,7 +695,7 @@
     };
   }
 
-  const KEY_INGAT = 'remidi_admin_ingat'; // { 'kelas|absen|asesmenId': 'dd/mm jj.mm' } pengingat terakhir dari perangkat ini
+  const KEY_INGAT = 'remidi_admin_ingat'; // { 'kelas|absen|asesmenId': milidetik } pengingat terakhir dari perangkat ini
   function tabRekap() {
     const f = A.f;
     // Nomor WA siswa (dari SSO) dimuat di belakang layar untuk tombol "Ingatkan".
@@ -722,9 +722,28 @@
     const remidiAnak = r => A.data.rekap.filter(x => x.kelas === r.kelas && x.absen === r.absen);
     const catatIngat = list => {
       const log = store.get(KEY_INGAT, {}) || {};
-      const t = new Date(), p2 = x => String(x).padStart(2, '0');
-      list.forEach(r => { log[kunciIngat(r)] = `${p2(t.getDate())}/${p2(t.getMonth() + 1)} ${p2(t.getHours())}.${p2(t.getMinutes())}`; });
+      list.forEach(r => { log[kunciIngat(r)] = Date.now(); });
       store.set(KEY_INGAT, log);
+    };
+    /** Waktu pengingat → milidetik. Catatan lama di perangkat ini berbentuk "dd/MM HH.mm" (tanpa tahun). */
+    const waktuIngat = v => {
+      if (!v) return 0;
+      if (typeof v === 'number') return v;
+      const x = String(v).match(/^(\d\d)\/(\d\d) (\d\d)\.(\d\d)$/);
+      if (x) {
+        const d = new Date(new Date().getFullYear(), x[2] - 1, +x[1], +x[3], +x[4]);
+        if (d.getTime() > Date.now() + 60000) d.setFullYear(d.getFullYear() - 1);
+        return d.getTime();
+      }
+      return Date.parse(String(v).replace(' ', 'T') + '+07:00') || 0; // waktu dari Log WA (WIB)
+    };
+    /** "25 menit lalu", "3 jam 10 menit lalu", "50 jam lalu". */
+    const lamaSejak = t => {
+      const menit = Math.max(0, Math.floor((Date.now() - t) / 60000));
+      if (menit < 1) return 'baru saja';
+      if (menit < 60) return `${menit} menit lalu`;
+      const jam = Math.floor(menit / 60);
+      return `${jam} jam${jam < 24 && menit % 60 ? ` ${menit % 60} menit` : ''} lalu`;
     };
     const tombolIngat = (r, i) => {
       if (!A.wa) return A.waGagal ? '<span class="tiny" style="color:var(--danger)">Nomor gagal dimuat</span>' : '<span class="tiny muted">memuat nomor…</span>';
@@ -738,7 +757,7 @@
       return `<button class="btn ${sudah || !perlu ? 'btn-ghost' : 'btn-primary'} btn-sm" data-ingat="${i}" title="${esc(s.wa)}">${label}</button>`
         + (banyak > 1 ? ` <button class="btn btn-accent btn-sm" data-gabung="${i}" title="Satu pesan untuk beberapa remidi anak ini">Gabung (${banyak})</button>` : '')
         + (s.verif ? '' : '<div class="tiny muted">nomor belum terverifikasi</div>')
-        + (sudah ? `<div class="tiny muted">terakhir ${esc(sudah)}</div>` : '');
+        + (sudah ? `<div class="tiny muted">diingatkan ${esc(lamaSejak(waktuIngat(sudah)))}</div>` : '');
     };
     /** Dialog: pilih remidi mana saja yang dimasukkan ke satu pesan. */
     const dialogGabung = r => {
@@ -753,7 +772,7 @@
         <div class="field"><div class="lbl">Remidi yang diingatkan</div>
           ${list.map((x, i) => `<label class="row" style="gap:10px;align-items:flex-start;margin:8px 0;cursor:pointer">
             <input type="checkbox" data-pilih="${i}" ${perluIngat(x) || list.every(y => !perluIngat(y)) ? 'checked' : ''} style="margin-top:4px">
-            <span><b>${esc(x.asesmen)}</b> <span class="small muted">· ${esc(ketIngat(x).teks)}</span>${log[kunciIngat(x)] ? `<span class="tiny muted"> · terakhir diingatkan ${esc(log[kunciIngat(x)])}</span>` : ''}</span>
+            <span><b>${esc(x.asesmen)}</b> <span class="small muted">· ${esc(ketIngat(x).teks)}</span>${log[kunciIngat(x)] ? `<span class="tiny muted"> · diingatkan ${esc(lamaSejak(waktuIngat(log[kunciIngat(x)])))}</span>` : ''}</span>
           </label>`).join('')}
         </div>
         <div class="field"><div class="lbl">Pratinjau pesan</div>
@@ -799,6 +818,12 @@
       let st = null, kirimJalan = false, cakupan = f.rAses || '', pratinjau = '';
       const pilihSiswa = {}; // 'kelas|absen' -> false bila dicentang lepas
       const asesTersedia = asesKelas(f.rKelas);
+      /** Pengingat terakhir untuk seorang anak: dari Log WA (Fonnte) atau dari perangkat ini, mana yang terbaru. */
+      const terakhirAnak = k => {
+        const log = store.get(KEY_INGAT, {}) || {};
+        const lokal = Object.keys(log).filter(x => x.startsWith(k + '|')).map(x => waktuIngat(log[x]));
+        return Math.max(0, waktuIngat(st && st.terakhir && st.terakhir[k]), ...lokal);
+      };
       /** Daftar calon: per siswa, remidi yang masuk cakupan (mengikuti filter kelas, status, dan siswa di Rekap). */
       const calon = () => {
         const cek = f.rStat.length ? r => cocokStat(r, f.rStat) : perluIngat;
@@ -812,8 +837,7 @@
           if (!s) alasan = 'tidak ada di SSO';
           else if (!s.wa62) alasan = 'belum ada nomor';
           else if (!s.verif) alasan = 'nomor belum terverifikasi';
-          else if (st && st.baru[k]) alasan = `sudah diingatkan ${st.baru[k].slice(11, 16)}`;
-          return { k, list, s, alasan, r: list[0] };
+          return { k, list, s, alasan, r: list[0], terakhir: terakhirAnak(k) };
         }).sort((a, b) => a.r.kelas < b.r.kelas ? -1 : a.r.kelas > b.r.kelas ? 1 : a.r.absen - b.r.absen);
       };
       const segar = () => {
@@ -852,7 +876,7 @@
               <td><input type="checkbox" data-fm="${esc(c.k)}" ${c.alasan ? 'disabled' : pilihSiswa[c.k] !== false ? 'checked' : ''} aria-label="Pilih ${esc(c.r.nama)}"></td>
               <td><button class="link-btn small" data-fmlihat="${esc(c.k)}" ${c.alasan ? 'disabled' : ''}>${esc(c.r.kelas)} · ${c.r.absen}. ${esc(c.r.nama)}</button></td>
               <td class="small">${c.list.map(r => esc(r.asesmen)).join(', ')}</td>
-              <td class="tiny ${c.alasan ? 'muted' : ''}">${c.alasan ? 'dilewati: ' + esc(c.alasan) : esc(c.s.wa)}</td></tr>`).join('')
+              <td class="tiny ${c.alasan ? 'muted' : ''}">${c.alasan ? 'dilewati: ' + esc(c.alasan) : esc(c.s.wa)}${c.terakhir ? `<div><b>diingatkan ${esc(lamaSejak(c.terakhir))}</b></div>` : ''}</td></tr>`).join('')
               : '<tr><td colspan="4" class="muted" style="text-align:center;padding:18px">Tidak ada siswa yang perlu diingatkan untuk pilihan ini.</td></tr>'}</tbody></table></div>
           <div class="field" style="margin-top:14px"><div class="lbl">Pratinjau pesan${lihat ? ` untuk ${esc(lihat.s.panggilan || lihat.r.nama)}` : ''} <span class="tiny muted">(klik nama siswa untuk melihat pesannya)</span></div>
             <pre class="small" style="white-space:pre-wrap;margin:0;padding:12px 14px;border-radius:12px;background:var(--bg);box-shadow:var(--inset-sm);font-family:inherit">${lihat ? esc(pesanIngat(lihat.list, lihat.s)) : 'Belum ada siswa dipilih.'}</pre></div>
@@ -869,7 +893,9 @@
         $$('[data-fmlihat]', m).forEach(b => b.onclick = () => { pratinjau = b.dataset.fmlihat; segar(); });
         $('#fmKirim', m).onclick = async () => {
           const menit = Math.max(1, Math.ceil(dipilih.length * 15 / 60));
-          if (!confirm(`Kirim ${dipilih.length} pesan WhatsApp dari nomor Bapak lewat Fonnte?\nPesan terkirim bertahap, kira-kira ${menit} menit sampai selesai.`)) return;
+          const pernah = dipilih.filter(c => c.terakhir);
+          const ulang = pernah.length ? `\n\n${pernah.length} siswa sudah pernah diingatkan, yang paling baru ${lamaSejak(Math.max(...pernah.map(c => c.terakhir)))}.` : '';
+          if (!confirm(`Kirim ${dipilih.length} pesan WhatsApp dari nomor Bapak lewat Fonnte?\nPesan terkirim bertahap, kira-kira ${menit} menit sampai selesai.${ulang}`)) return;
           kirimJalan = true;
           const b = $('#fmKirim', m); b.disabled = true; b.textContent = 'Mengirim ke Fonnte…';
           try {

@@ -1328,8 +1328,7 @@ SH.logWA = 'Log WA';
 var FONNTE = {
   url: 'https://api.fonnte.com/send',
   jeda: '10-20',        // detik antar pesan (acak), diatur oleh Fonnte
-  maksSekali: 40,       // paling banyak sekali kirim
-  jedaUlangJam: 6       // siswa yang sama tidak diingatkan lagi dalam 6 jam
+  maksSekali: 40        // paling banyak sekali kirim
 };
 
 function tokenFonnte_() {
@@ -1346,24 +1345,26 @@ function logSheet_() {
   return sh;
 }
 
-/** { 'VII A|5': 'yyyy-MM-dd HH:mm:ss' } pengiriman berhasil terakhir dalam jedaUlangJam terakhir. */
-function baruDiingatkan_() {
+/**
+ * { 'VII A|5': 'yyyy-MM-dd HH:mm:ss' } pengiriman berhasil terakhir tiap siswa.
+ * Hanya keterangan untuk guru: mengirim ulang tidak dibatasi.
+ */
+function terakhirDiingatkan_() {
   var sh = logSheet_(), last = sh.getLastRow(), o = {};
   if (last < 2) return o;
-  var batas = Utilities.formatDate(new Date(Date.now() - FONNTE.jedaUlangJam * 3600 * 1000), TZ, 'yyyy-MM-dd HH:mm:ss');
   sh.getRange(2, 1, last - 1, 7).getDisplayValues().forEach(function (r) {
-    if (r[6] !== 'TERKIRIM' || String(r[0]) < batas) return;
+    if (r[6] !== 'TERKIRIM') return;
     var key = norm_(r[1]) + '|' + parseInt(r[2], 10);
     if (!o[key] || o[key] < r[0]) o[key] = String(r[0]);
   });
   return o;
 }
 
-/** Admin: apakah token Fonnte sudah dipasang + siapa yang baru diingatkan (untuk pratinjau). */
+/** Admin: apakah token Fonnte sudah dipasang + kapan tiap siswa terakhir diingatkan (untuk pratinjau). */
 function apiAdminStatusFonnte(d, tok) {
   admin_(tok);
   var t = tokenFonnte_();
-  return { aktif: !!t, ujung: t ? t.slice(-4) : '', kodeOtomatis: !!kodeOtomatis_(), kodeHariIni: hitungKode_().total, kodeMaks: KODE_OTO.perHari, baru: baruDiingatkan_(), maks: FONNTE.maksSekali, jedaJam: FONNTE.jedaUlangJam, sekarang: now_() };
+  return { aktif: !!t, ujung: t ? t.slice(-4) : '', kodeOtomatis: !!kodeOtomatis_(), kodeHariIni: hitungKode_().total, kodeMaks: KODE_OTO.perHari, terakhir: terakhirDiingatkan_(), maks: FONNTE.maksSekali, sekarang: now_() };
 }
 
 /**
@@ -1381,7 +1382,6 @@ function apiAdminKirimWA(d, tok) {
 
   var peta = {};
   sso_().forEach(function (s) { peta[s.kelasSSO + '|' + s.absen] = s; });
-  var baru = baruDiingatkan_();
   var kirim = [], dilewati = [], sudah = {};
   items.forEach(function (it) {
     var kelas = norm_(it.kelas), absen = parseInt(it.absen, 10), key = kelas + '|' + absen;
@@ -1392,7 +1392,6 @@ function apiAdminKirimWA(d, tok) {
     if (!s) return lewat('tidak ada di SSO');
     if (!s.wa) return lewat('belum ada nomor');
     if (!s.waVerif) return lewat('nomor belum terverifikasi');
-    if (baru[key]) return lewat('sudah diingatkan ' + baru[key].slice(11, 16));
     var pesan = String(it.pesan).slice(0, 3000);
     kirim.push({ kelas: kelas, absen: absen, nama: s.nama, wa: s.wa, pesan: pesan, remidi: String(it.remidi || '').slice(0, 300) });
   });
